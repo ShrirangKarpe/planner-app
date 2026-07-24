@@ -132,7 +132,7 @@ from services.data import (
 )
 
 st.set_page_config(
-    page_title="Our Wedding OS",
+    page_title="Our Wedding",
     page_icon="💍",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -166,7 +166,7 @@ wd = wedding_date()
 days_left = max((wd - date.today()).days, 0)
 name = wedding_name()
 
-st.sidebar.title("💍 Wedding OS")
+st.sidebar.title("💍 Wedding Planner")
 st.sidebar.caption(f"{wd.strftime('%d %B %Y')} • {days_left} days to go")
 
 st.sidebar.markdown("---")
@@ -178,7 +178,7 @@ st.sidebar.markdown("---")
 page = st.sidebar.radio(
     "Navigate",
     ["🏠 Home", "📅 Plan", "👥 People", "💰 Money", "📞 Vendors",
-     "💍 Couple", "🪔 Rituals", "🎪 Logistics", "📸 Memories", "⚙️ Settings"]
+     "💍 Personal Prep", "🪔 Rituals", "🎪 Logistics", "📋 Info, Stays & Memories"]
 )
 
 if not is_configured():
@@ -297,7 +297,7 @@ elif page == "📅 Plan":
         st.markdown("""
         <div style="padding: 1rem; border-radius: 14px; background: linear-gradient(135deg, #fff2e6, #ffe6d5); border: 1px solid #ffd1b3; margin-bottom: 1rem;">
             <h3 style="color: #994d00; margin-top: 0;">🎉 Wedding Functions Master Command Center</h3>
-            <p style="margin-bottom: 0; color: #663300;">Customize your chronological timeline, shift sequence orders instantly, adjust budgets, and manage side allocations interactively.</p>
+            <p style="margin-bottom: 0; color: #663300;">Customize your chronological timeline, shift sequence orders instantly, adjust budgets, schedule multiple family Kelvan dinners, and manage side allocations interactively.</p>
         </div>
         """, unsafe_allow_html=True)
         
@@ -340,11 +340,14 @@ elif page == "📅 Plan":
                 st.caption("Change the 'Sequence' number (e.g., 1, 2, 3...) and click 'Save Updates' to instantly re-order your timeline.")
                 
                 for index, f in df_funcs.iterrows():
+                    func_name = str(f.get('name', f.get('function_event', 'Function')))
+                    is_kelvan = "kelvan" in func_name.lower()
+                    
                     with st.container(border=True):
                         head_col1, head_col2, head_col3 = st.columns([3, 1, 1])
                         with head_col1:
                             current_seq = int(f.get('sort_order', 0) or 0)
-                            st.markdown(f"#### 🪔 {f.get('name', f.get('function_event', 'Function'))} &nbsp; <span style='font-size:0.8rem; background:#ffe6d5; color:#994d00; padding:2px 8px; border-radius:10px;'>Seq: {current_seq}</span>", unsafe_allow_html=True)
+                            st.markdown(f"#### 🪔 {func_name} &nbsp; <span style='font-size:0.8rem; background:#ffe6d5; color:#994d00; padding:2px 8px; border-radius:10px;'>Seq: {current_seq}</span>", unsafe_allow_html=True)
                         with head_col2:
                             new_order = st.number_input("Sequence", value=current_seq, step=1, key=f"order_{f.get('id')}")
                         with head_col3:
@@ -354,43 +357,108 @@ elif page == "📅 Plan":
                             new_side = st.selectbox("Side", side_options, index=side_index, key=f"side_select_{f.get('id')}")
 
                         mah_context = f.get('typical_maharashtrian_context', f.get('notes', 'Traditional Maharashtrian Ceremony'))
-                        st.markdown(f"> **Cultural Context:** {mah_context}")
+                        notes_info = f.get('notes', '')
+                        
+                        if is_kelvan:
+                            st.markdown(f"> **🍲 Kelvan Planner Summary:** Multi-family hosted dinners. **Active Schedule / Families:** {notes_info if notes_info else 'None scheduled yet'}")
+                        else:
+                            st.markdown(f"> **Cultural Context:** {mah_context}")
 
-                        det_col1, det_col2 = st.columns(2)
-                        with det_col1:
-                            curr_date = f.get('event_date', f.get('planned_date'))
-                            try:
-                                parsed_date = date.fromisoformat(str(curr_date)[:10]) if curr_date else wd
-                            except ValueError:
-                                parsed_date = wd
-                            new_date = st.date_input("Event Date", value=parsed_date, key=f"date_{f.get('id')}")
-                            new_venue = st.text_input("Venue / Location", value=str(f.get('venue', f.get('location', ''))), key=f"venue_{f.get('id')}")
-                        with det_col2:
-                            new_guests = st.number_input("Estimated Guests", value=int(f.get('guests_est', 0) or 0), step=10, key=f"guests_{f.get('id')}")
-                            new_budget = st.number_input("Allocated Budget (₹)", value=float(f.get('budget_inr', 0) or 0.0), step=5000.0, key=f"budget_{f.get('id')}")
+                        if is_kelvan:
+                            # Kelvan only requires family list / scheduler matrix and basic controls (Sequence, Side, Save/Delete)
+                            st.markdown("##### 🍽️ Kelvan Family Scheduler Matrix")
+                            existing_notes_raw = str(f.get('notes', ''))
+                            parsed_entries = [e.strip() for e in existing_notes_raw.split(";") if e.strip()] if existing_notes_raw else []
                             
-                        act_col1, act_col2, _ = st.columns([1, 1, 2])
-                        with act_col1:
-                            if st.button("💾 Save Updates", key=f"save_func_{f.get('id')}"):
-                                if is_configured():
-                                    update_row("wedding_functions", f["id"], {
-                                        "event_date": new_date.isoformat(),
-                                        "venue": new_venue,
-                                        "guests_est": new_guests,
-                                        "budget_inr": new_budget,
-                                        "side": new_side,
-                                        "sort_order": int(new_order)
-                                    })
-                                    if f"order_{f.get('id')}" in st.session_state:
-                                        del st.session_state[f"order_{f.get('id')}"]
-                                    st.success("Sequence and details saved!")
-                                    st.rerun()
-                        with act_col2:
-                            if st.button("🗑️ Delete Event", key=f"delete_func_{f.get('id')}"):
-                                if is_configured():
-                                    delete_row("wedding_functions", f["id"])
-                                    st.warning("Function removed from roadmap.")
-                                    st.rerun()
+                            kc1, kc2, kc3 = st.columns([1.5, 1, 1.5])
+                            family_input = kc1.text_input("Family Name", placeholder="e.g., Joshi Family", key=f"k_fam_{f.get('id')}")
+                            family_date = kc2.date_input("Hosting Date", value=wd, key=f"k_date_{f.get('id')}")
+                            family_loc = kc3.text_input("Hosting Location", placeholder="e.g., Baner Residence", key=f"k_loc_{f.get('id')}")
+                            
+                            if st.button("➕ Add Family Schedule", key=f"add_k_fam_{f.get('id')}"):
+                                if family_input:
+                                    loc_str = f" @ {family_loc}" if family_loc else ""
+                                    new_entry_str = f"{family_input} ({family_date.strftime('%d %b')}{loc_str})"
+                                    parsed_entries.append(new_entry_str)
+                                    updated_notes_str = "; ".join(parsed_entries)
+                                    
+                                    if is_configured():
+                                        update_row("wedding_functions", f["id"], {"notes": updated_notes_str})
+                                        st.success(f"Added {family_input} to Kelvan schedule!")
+                                        st.rerun()
+                            
+                            if parsed_entries:
+                                st.caption("Current Scheduled Families:")
+                                for idx_e, entry in enumerate(parsed_entries):
+                                    ec1, ec2 = st.columns([4, 1])
+                                    ec1.text(f"• {entry}")
+                                    if ec2.button("❌", key=f"del_entry_{f.get('id')}_{idx_e}"):
+                                        parsed_entries.pop(idx_e)
+                                        updated_notes_str = "; ".join(parsed_entries)
+                                        if is_configured():
+                                            update_row("wedding_functions", f["id"], {"notes": updated_notes_str})
+                                            st.rerun()
+                                            
+                            new_notes = "; ".join(parsed_entries)
+                            
+                            act_col1, act_col2, _ = st.columns([1, 1, 2])
+                            with act_col1:
+                                if st.button("💾 Save Updates", key=f"save_func_{f.get('id')}"):
+                                    if is_configured():
+                                        update_payload = {
+                                            "side": new_side,
+                                            "sort_order": int(new_order),
+                                            "notes": new_notes
+                                        }
+                                        update_row("wedding_functions", f["id"], update_payload)
+                                        if f"order_{f.get('id')}" in st.session_state:
+                                            del st.session_state[f"order_{f.get('id')}"]
+                                        st.success("Kelvan schedule saved!")
+                                        st.rerun()
+                            with act_col2:
+                                if st.button("🗑️ Delete Event", key=f"delete_func_{f.get('id')}"):
+                                    if is_configured():
+                                        delete_row("wedding_functions", f["id"])
+                                        st.warning("Function removed from roadmap.")
+                                        st.rerun()
+                        else:
+                            det_col1, det_col2 = st.columns(2)
+                            with det_col1:
+                                curr_date = f.get('event_date', f.get('planned_date'))
+                                try:
+                                    parsed_date = date.fromisoformat(str(curr_date)[:10]) if curr_date else wd
+                                except ValueError:
+                                    parsed_date = wd
+                                new_date = st.date_input("Event Date", value=parsed_date, key=f"date_{f.get('id')}")
+                                new_venue = st.text_input("Venue / Location", value=str(f.get('venue', f.get('location', ''))), key=f"venue_{f.get('id')}")
+                            with det_col2:
+                                new_notes = f.get('typical_maharashtrian_context', f.get('notes', ''))
+                                new_guests = st.number_input("Estimated Guests", value=int(f.get('guests_est', 0) or 0), step=10, key=f"guests_{f.get('id')}")
+                                new_budget = st.number_input("Allocated Budget (₹)", value=float(f.get('budget_inr', 0) or 0.0), step=5000.0, key=f"budget_{f.get('id')}")
+                                
+                            act_col1, act_col2, _ = st.columns([1, 1, 2])
+                            with act_col1:
+                                if st.button("💾 Save Updates", key=f"save_func_{f.get('id')}"):
+                                    if is_configured():
+                                        update_payload = {
+                                            "event_date": new_date.isoformat(),
+                                            "venue": new_venue,
+                                            "guests_est": new_guests,
+                                            "budget_inr": new_budget,
+                                            "side": new_side,
+                                            "sort_order": int(new_order)
+                                        }
+                                        update_row("wedding_functions", f["id"], update_payload)
+                                        if f"order_{f.get('id')}" in st.session_state:
+                                            del st.session_state[f"order_{f.get('id')}"]
+                                        st.success("Sequence and details saved!")
+                                        st.rerun()
+                            with act_col2:
+                                if st.button("🗑️ Delete Event", key=f"delete_func_{f.get('id')}"):
+                                    if is_configured():
+                                        delete_row("wedding_functions", f["id"])
+                                        st.warning("Function removed from roadmap.")
+                                        st.rerun()
                             
             elif view_mode == "👥 Side-by-Side Reassignment":
                 st.markdown("### ⚖️ Bride vs. Groom Side Allocation Dashboard (Chronological Order)")
@@ -416,10 +484,17 @@ elif page == "📅 Plan":
                         for bf in bride_funcs:
                             with st.container(border=True):
                                 seq_val = int(bf.get('sort_order', 0) or 0)
-                                st.markdown(f"**💍 {bf.get('name', bf.get('function_event', 'Function'))}** &nbsp; <span style='font-size:0.75rem; background:#ffe6d5; color:#994d00; padding:1px 6px; border-radius:8px;'>Seq: {seq_val}</span>", unsafe_allow_html=True)
-                                st.caption(f"📅 {str(bf.get('event_date','TBD'))[:10]} | 📍 {bf.get('venue','TBD')}")
-                                if bf.get('typical_maharashtrian_context'):
-                                    st.text(f"Note: {bf.get('typical_maharashtrian_context')}")
+                                func_name = str(bf.get('name', bf.get('function_event', 'Function')))
+                                is_kelvan_item = "kelvan" in func_name.lower()
+                                
+                                st.markdown(f"**💍 {func_name}** &nbsp; <span style='font-size:0.75rem; background:#ffe6d5; color:#994d00; padding:1px 6px; border-radius:8px;'>Seq: {seq_val}</span>", unsafe_allow_html=True)
+                                
+                                host_txt = ""
+                                if is_kelvan_item and bf.get('notes'):
+                                    host_txt = f" | 🍽️ Hosting Schedule: {bf.get('notes')}"
+                                    st.caption(f"📍 Multiple Family Dinners{host_txt}")
+                                else:
+                                    st.caption(f"📅 {str(bf.get('event_date','TBD'))[:10]} | 📍 {bf.get('venue','TBD')}")
                                 
                                 sub_c1, sub_c2 = st.columns(2)
                                 with sub_c1:
@@ -442,10 +517,17 @@ elif page == "📅 Plan":
                         for gf in groom_funcs:
                             with st.container(border=True):
                                 seq_val = int(gf.get('sort_order', 0) or 0)
-                                st.markdown(f"**💍 {gf.get('name', gf.get('function_event', 'Function'))}** &nbsp; <span style='font-size:0.75rem; background:#ffe6d5; color:#994d00; padding:1px 6px; border-radius:8px;'>Seq: {seq_val}</span>", unsafe_allow_html=True)
-                                st.caption(f"📅 {str(gf.get('event_date','TBD'))[:10]} | 📍 {gf.get('venue','TBD')}")
-                                if gf.get('typical_maharashtrian_context'):
-                                    st.text(f"Note: {gf.get('typical_maharashtrian_context')}")
+                                func_name = str(gf.get('name', gf.get('function_event', 'Function')))
+                                is_kelvan_item = "kelvan" in func_name.lower()
+                                
+                                st.markdown(f"**💍 {func_name}** &nbsp; <span style='font-size:0.75rem; background:#ffe6d5; color:#994d00; padding:1px 6px; border-radius:8px;'>Seq: {seq_val}</span>", unsafe_allow_html=True)
+                                
+                                host_txt = ""
+                                if is_kelvan_item and gf.get('notes'):
+                                    host_txt = f" | 🍽️ Hosting Schedule: {gf.get('notes')}"
+                                    st.caption(f"📍 Multiple Family Dinners{host_txt}")
+                                else:
+                                    st.caption(f"📅 {str(gf.get('event_date','TBD'))[:10]} | 📍 {gf.get('venue','TBD')}")
                                 
                                 sub_c3, sub_c4 = st.columns(2)
                                 with sub_c3:
@@ -469,9 +551,11 @@ elif page == "📅 Plan":
                 a, b = st.columns(2)
                 fname = a.text_input("Function Name", placeholder="e.g., Kelvan / Halad / Reception")
                 fdate = b.date_input("Event Date", value=wd)
+                
                 c, d = st.columns(2)
                 fvenue = c.text_input("Venue / Location Name")
                 fnotes = d.text_input("Typical Maharashtrian Context", placeholder="e.g., Traditional pre-wedding family feast")
+                
                 if st.form_submit_button("✨ Add Ceremony to Roadmap"):
                     if is_configured() and fname:
                         current_side_val = st.session_state.get("selected_side", "bride")
@@ -480,8 +564,8 @@ elif page == "📅 Plan":
                             "side": current_side_val if current_side_val != "both" else "common",
                             "name": fname, 
                             "event_date": fdate.isoformat(),
-                            "venue": fvenue, 
-                            "typical_maharashtrian_context": fnotes,
+                            "venue": fvenue,
+                            "notes": fnotes,
                             "sort_order": 0
                         })
                         st.success("Function added successfully!")
@@ -1655,153 +1739,1167 @@ END:VCARD"""
         else:
             st.info("No vendor profiles found in the database. Please add vendors in the 'Vendors Directory' tab first.")
 
-# ---------- Couple ----------
-elif page == "💍 Couple":
-    st.title("💍 Couple Profiles")
-    tab1,tab2,tab3,tab4 = st.tabs(["👨 Groom","👰 Bride","💎 Jewellery","💆 Grooming"])
-    with tab1:
-        st.subheader("Groom Profile View")
-        groom_tasks = [t for t in list_rows("tasks", st.session_state.wedding_id, limit=200) if str(t.get("side","")).lower() == "groom"]
-        if groom_tasks:
-            st.dataframe(pd.DataFrame(groom_tasks), use_container_width=True, hide_index=True)
-        else:
-            st.info("No tasks explicitly marked for the groom side yet.")
-    with tab2:
-        st.subheader("Bride Profile View")
-        bride_tasks = [t for t in list_rows("tasks", st.session_state.wedding_id, limit=200) if str(t.get("side","")).lower() == "bride"]
-        if bride_tasks:
-            st.dataframe(pd.DataFrame(bride_tasks), use_container_width=True, hide_index=True)
-        else:
-            st.info("No tasks explicitly marked for the bride side yet.")
-    with tab3:
-        with st.form("jewellery_form"):
-            item = st.text_input("Jewellery item")
-            owner = st.selectbox("For", ["Bride","Groom","Common"])
-            qty = st.number_input("Quantity", min_value=1, step=1)
-            notes = st.text_input("Notes")
-            if st.form_submit_button("➕ Add Jewellery"):
-                if is_configured() and item:
-                    current_side_val = st.session_state.get("selected_side", "bride")
-                    insert_row("jewellery", {
-                        "wedding_id":st.session_state.wedding_id,
-                        "side": current_side_val if current_side_val != "both" else "common",
-                        "item":item,"owner":owner,"quantity":qty,"notes":notes
-                    })
-                    st.success("Jewellery added.")
-                    st.rerun()
-        jewellery = filter_by_side(list_rows("jewellery", st.session_state.wedding_id, limit=500))
-        st.dataframe(pd.DataFrame(jewellery) if jewellery else pd.DataFrame(), use_container_width=True, hide_index=True)
-    with tab4:
-        with st.form("grooming_form"):
-            person = st.selectbox("Person", ["Bride","Groom"])
-            treatment = st.text_input("Treatment / Activity", placeholder="Facial / Haircut / Skincare / Trial")
-            scheduled = st.date_input("Date", value=date.today())
-            notes = st.text_input("Notes")
-            if st.form_submit_button("➕ Add Grooming"):
-                if is_configured() and treatment:
-                    current_side_val = st.session_state.get("selected_side", "bride")
-                    insert_row("grooming", {
-                        "wedding_id":st.session_state.wedding_id,
-                        "side": current_side_val if current_side_val != "both" else "common",
-                        "person":person,"treatment":treatment,"scheduled_date":scheduled.isoformat(),"notes":notes
-                    })
-                    st.success("Grooming added.")
-                    st.rerun()
-        grooming = filter_by_side(list_rows("grooming", st.session_state.wedding_id, limit=500))
-        st.dataframe(pd.DataFrame(grooming) if grooming else pd.DataFrame(), use_container_width=True, hide_index=True)
+# ---------- Personal Prep ----------
+elif page == "💍 Personal Prep":
+    st.title("💍 Personal Preparation & Trackers")
+    
+    current_side_val = st.session_state.get("selected_side", "both")
+    
+    # Conditionally build tabs based on selected side filter
+    if current_side_val == "bride":
+        tab_list = ["👰 Bride", "💎 Jewellery", "💆 Grooming"]
+    elif current_side_val == "groom":
+        tab_list = ["👨 Groom", "💎 Jewellery", "💆 Grooming"]
+    else:
+        tab_list = ["👨 Groom", "👰 Bride", "💎 Jewellery", "💆 Grooming"]
+        
+    tabs = st.tabs(tab_list)
+    
+    # Map tabs correctly based on active list
+    if current_side_val == "bride":
+        tab_groom = None
+        tab_bride = tabs[0]
+        tab_jewellery = tabs[1]
+        tab_grooming = tabs[2]
+    elif current_side_val == "groom":
+        tab_groom = tabs[0]
+        tab_bride = None
+        tab_jewellery = tabs[1]
+        tab_grooming = tabs[2]
+    else:
+        tab_groom = tabs[0]
+        tab_bride = tabs[1]
+        tab_jewellery = tabs[2]
+        tab_grooming = tabs[3]
+        
+    if tab_groom:
+        with tab_groom:
+            st.markdown("### 👨 Groom Side Todo List & Remarks")
+            groom_tasks = [t for t in list_rows("tasks", st.session_state.wedding_id, limit=200) if str(t.get("side","")).lower() == "groom" and t.get("title")]
+            
+            groom_suggestions = [
+                "Finalize Sherwani / Suit fitting",
+                "Select Safa and Kilangi",
+                "Book Sehra / Groom Accessories",
+                "Coordinate Joota Chupai arrangements",
+                "Finalize Groom Entry songs / Dhol booking",
+                "Complete Bachelor Party planning",
+                "Buy Wedding Band / Rings"
+            ]
+            
+            selected_g_suggestion = st.selectbox("💡 Quick Suggestion Template", ["-- Select from suggestions or type below --"] + groom_suggestions, key="g_sugg")
+            default_g_title = selected_g_suggestion if selected_g_suggestion != "-- Select from suggestions or type below --" else ""
 
+            with st.form("quick_groom_task"):
+                q_cols = st.columns([2.5, 1.5, 1])
+                new_gt_title = q_cols[0].text_input("Groom Todo Task", value=default_g_title, placeholder="e.g., Finalize Sherwani fitting")
+                new_gt_date = q_cols[1].date_input("Due Date", value=date.today())
+                if q_cols[2].form_submit_button("➕ Add Todo"):
+                    if is_configured() and new_gt_title:
+                        insert_row("tasks", {
+                            "wedding_id": st.session_state.wedding_id,
+                            "side": "groom",
+                            "title": new_gt_title,
+                            "due_date": new_gt_date.isoformat(),
+                            "priority": "Medium",
+                            "owner": "Groom",
+                            "category": "General",
+                            "status": "Not Started"
+                        })
+                        st.success("Todo added!")
+                        st.rerun()
+                        
+            st.markdown("---")
+            if groom_tasks:
+                groom_table_data = []
+                for gt in groom_tasks:
+                    is_done = str(gt.get('status', '')).lower() == "done"
+                    groom_table_data.append({
+                        "Done": is_done,
+                        "Task": gt.get('title', ''),
+                        "Due Date": str(gt.get('due_date', 'TBD'))[:10],
+                        "Remarks": gt.get('category', 'General'),
+                        "Delete": False,
+                        "ID": gt.get('id')
+                    })
+                
+                edited_groom_df = st.data_editor(
+                    pd.DataFrame(groom_table_data)[["Done", "Task", "Due Date", "Remarks", "Delete"]],
+                    use_container_width=True,
+                    hide_index=True,
+                    key="groom_todos_editor"
+                )
+                
+                if st.button("💾 Save Table Changes", key="save_groom_table"):
+                    if is_configured():
+                        for idx, row in edited_groom_df.iterrows():
+                            task_id = groom_table_data[idx]["ID"]
+                            if row["Delete"]:
+                                delete_row("tasks", task_id)
+                            else:
+                                new_status_val = "Done" if row["Done"] else "Not Started"
+                                update_row("tasks", task_id, {
+                                    "title": row["Task"],
+                                    "due_date": row["Due Date"],
+                                    "category": row["Remarks"],
+                                    "status": new_status_val
+                                })
+                        st.success("Groom todos updated successfully!")
+                        st.rerun()
+            else:
+                st.info("No groom todos found yet.")
+            
+    if tab_bride:
+        with tab_bride:
+            st.markdown("### 👰 Bride Side Todo List & Remarks")
+            bride_tasks = [t for t in list_rows("tasks", st.session_state.wedding_id, limit=200) if str(t.get("side","")).lower() == "bride" and t.get("title")]
+            
+            bride_suggestions = [
+                "Bridal Lehenga final fitting & alterations",
+                "Bridal Jewellery matching & final pickup",
+                "Mehendi design & artist final confirmation",
+                "Makeup artist trial session (Bridal)",
+                "Chooda and Kalire shopping / selection",
+                "Bridal footwear comfort check & break-in",
+                "Emergency bridal kit preparation"
+            ]
+            
+            selected_b_suggestion = st.selectbox("💡 Quick Suggestion Template", ["-- Select from suggestions or type below --"] + bride_suggestions, key="b_sugg")
+            default_b_title = selected_b_suggestion if selected_b_suggestion != "-- Select from suggestions or type below --" else ""
+
+            with st.form("quick_bride_task"):
+                bq_cols = st.columns([2.5, 1.5, 1])
+                new_bt_title = bq_cols[0].text_input("Bride Todo Task", value=default_b_title, placeholder="e.g., Bridal lehenga blouse trial")
+                new_bt_date = bq_cols[1].date_input("Due Date", value=date.today(), key="b_due")
+                if bq_cols[2].form_submit_button("➕ Add Todo"):
+                    if is_configured() and new_bt_title:
+                        insert_row("tasks", {
+                            "wedding_id": st.session_state.wedding_id,
+                            "side": "bride",
+                            "title": new_bt_title,
+                            "due_date": new_bt_date.isoformat(),
+                            "priority": "Medium",
+                            "owner": "Bride",
+                            "category": "General",
+                            "status": "Not Started"
+                        })
+                        st.success("Todo added!")
+                        st.rerun()
+                        
+            st.markdown("---")
+            if bride_tasks:
+                bride_table_data = []
+                for bt in bride_tasks:
+                    is_b_done = str(bt.get('status', '')).lower() == "done"
+                    bride_table_data.append({
+                        "Done": is_b_done,
+                        "Task": bt.get('title', ''),
+                        "Due Date": str(bt.get('due_date', 'TBD'))[:10],
+                        "Remarks": bt.get('category', 'General'),
+                        "Delete": False,
+                        "ID": bt.get('id')
+                    })
+                
+                edited_bride_df = st.data_editor(
+                    pd.DataFrame(bride_table_data)[["Done", "Task", "Due Date", "Remarks", "Delete"]],
+                    use_container_width=True,
+                    hide_index=True,
+                    key="bride_todos_editor"
+                )
+                
+                if st.button("💾 Save Table Changes", key="save_bride_table"):
+                    if is_configured():
+                        for idx, row in edited_bride_df.iterrows():
+                            task_id = bride_table_data[idx]["ID"]
+                            if row["Delete"]:
+                                delete_row("tasks", task_id)
+                            else:
+                                new_b_status_val = "Done" if row["Done"] else "Not Started"
+                                update_row("tasks", task_id, {
+                                    "title": row["Task"],
+                                    "due_date": row["Due Date"],
+                                    "category": row["Remarks"],
+                                    "status": new_b_status_val
+                                })
+                        st.success("Bride todos updated successfully!")
+                        st.rerun()
+            else:
+                st.info("No bride todos found yet.")
+            
+    with tab_jewellery:
+        st.markdown("### 💎 Heirloom & Jewellery Inventory Tracker")
+        
+        jewellery_suggestions = [
+            "Traditional Gold Mangalsutra",
+            "Antique Polki Necklace Set",
+            "Diamond Engagement Ring",
+            "Gold Bangles / Kangan",
+            "Jhumkas / Ear Rings",
+            "Maang Tikka / Matha Patti",
+            "Groom Gold Chain / Bracelet",
+            "Nath (Bridal Nose Ring)",
+            "Chooda and Kalire",
+            "Thushi / Maharashtrian Necklace",
+            "Mohanmal / Kolhapuri Saaj",
+            "Bangles & Patli",
+            "Groom Pearl Mala (Moti Mala)",
+            "Sarpech / Kalangi for Safa",
+            "Bajubandh / Armlet",
+            "Payal / Anklets",
+            "Toe Rings / Bichhiya"
+        ]
+        
+        selected_jewel_suggestion = st.selectbox("💡 Quick Jewellery Suggestion", ["-- Select from suggestions or type below --"] + jewellery_suggestions, key="jewel_sugg")
+        default_jewel_item = selected_jewel_suggestion if selected_jewel_suggestion != "-- Select from suggestions or type below --" else ""
+
+        with st.form("jewellery_form"):
+            item = st.text_input("Jewellery Item Name", value=default_jewel_item, placeholder="e.g., Traditional Gold Mangalsutra")
+            qty_cols = st.columns(2)
+            qty = qty_cols[0].number_input("Quantity", min_value=1, step=1, value=1)
+            notes = qty_cols[1].text_input("Locker / Custodian Notes", placeholder="e.g., Bank Locker #42")
+            
+            if st.form_submit_button("➕ Add Jewellery Item"):
+                if is_configured() and item:
+                    target_side = current_side_val if current_side_val in ["bride", "groom"] else "common"
+                    insert_row("jewellery", {
+                        "wedding_id": st.session_state.wedding_id,
+                        "side": target_side,
+                        "item": item,
+                        "quantity": qty,
+                        "notes": notes
+                    })
+                    st.success("Jewellery added successfully!")
+                    st.rerun()
+                    
+        st.markdown("---")
+        jewellery = filter_by_side(list_rows("jewellery", st.session_state.wedding_id, limit=500))
+        if jewellery:
+            jewellery_table_data = []
+            for j in jewellery:
+                jewellery_table_data.append({
+                    "Item": j.get('item', ''),
+                    "Qty": j.get('quantity', 1),
+                    "Remarks / Locker": j.get('notes', ''),
+                    "Delete": False,
+                    "ID": j.get('id')
+                })
+            
+            edited_jewellery_df = st.data_editor(
+                pd.DataFrame(jewellery_table_data)[["Item", "Qty", "Remarks / Locker", "Delete"]],
+                use_container_width=True,
+                hide_index=True,
+                key="jewellery_table_editor"
+            )
+            
+            if st.button("💾 Save Jewellery Changes", key="save_jewellery_table"):
+                if is_configured():
+                    for idx, row in edited_jewellery_df.iterrows():
+                        jewel_id = jewellery_table_data[idx]["ID"]
+                        if row["Delete"]:
+                            delete_row("jewellery", jewel_id)
+                        else:
+                            update_row("jewellery", jewel_id, {
+                                "item": row["Item"],
+                                "quantity": int(row["Qty"]),
+                                "notes": row["Remarks / Locker"]
+                            })
+                    st.success("Jewellery inventory updated successfully!")
+                    st.rerun()
+        else:
+            st.info("No jewellery items logged yet.")
+            
+    with tab_grooming:
+        st.markdown("### 💆 Grooming, Skincare & Salon Trials Schedule")
+        
+        grooming_suggestions = [
+            "Pre-wedding Bridal Facial & Cleanup",
+            "Haircut & Beard Styling Session",
+            "Bridal Makeup Trial",
+            "Full Body Waxing & Polishing",
+            "Hair Spa & Scalp Treatment",
+            "Manicure & Pedicure Session",
+            "Skin Brightening / Glow Treatment",
+            "Sangeet / Reception Hairstyle Trial"
+        ]
+        
+        selected_grooming_suggestion = st.selectbox("💡 Quick Grooming Suggestion", ["-- Select from suggestions or type below --"] + grooming_suggestions, key="grooming_sugg")
+        default_grooming_treatment = selected_grooming_suggestion if selected_grooming_suggestion != "-- Select from suggestions or type below --" else ""
+
+        with st.form("grooming_form"):
+            gc_cols = st.columns(3)
+            scheduled_date = gc_cols[0].date_input("Scheduled Date", value=date.today())
+            scheduled_time = gc_cols[1].time_input("Appointment Time", value=datetime.now().time())
+            treatment = gc_cols[2].text_input("Treatment / Activity Name", value=default_grooming_treatment, placeholder="e.g., Bridal facial")
+            
+            salon_notes = st.text_input("Salon Name & Instructions", placeholder="e.g., Jawed Habib Salon, Koregaon Park")
+            
+            if st.form_submit_button("➕ Schedule Grooming Event"):
+                if is_configured() and treatment:
+                    target_side = current_side_val if current_side_val in ["bride", "groom"] else "common"
+                    
+                    # Combine date, time, and instructions cleanly into notes
+                    time_str = scheduled_time.strftime("%I:%M %p")
+                    combined_notes = f"📅 {scheduled_date.isoformat()} at {time_str} | Treatment: {treatment} | {salon_notes}".strip(" |")
+                    
+                    insert_row("grooming", {
+                        "wedding_id": st.session_state.wedding_id,
+                        "side": target_side,
+                        "notes": combined_notes
+                    })
+                    st.success("Grooming appointment with time added!")
+                    st.rerun()
+                    
+        st.markdown("---")
+        grooming = filter_by_side(list_rows("grooming", st.session_state.wedding_id, limit=500))
+        if grooming:
+            grooming_table_data = []
+            for g in grooming:
+                grooming_table_data.append({
+                    "Salon & Schedule Details": g.get('notes', g.get('description', '')),
+                    "Delete": False,
+                    "ID": g.get('id')
+                })
+            
+            edited_grooming_df = st.data_editor(
+                pd.DataFrame(grooming_table_data)[["Salon & Schedule Details", "Delete"]],
+                use_container_width=True,
+                hide_index=True,
+                key="grooming_table_editor"
+            )
+            
+            if st.button("💾 Save Grooming Changes", key="save_grooming_table"):
+                if is_configured():
+                    for idx, row in edited_grooming_df.iterrows():
+                        groom_id = grooming_table_data[idx]["ID"]
+                        if row["Delete"]:
+                            delete_row("grooming", groom_id)
+                    st.success("Grooming schedule updated successfully!")
+                    st.rerun()
+        else:
+            st.info("No grooming or salon sessions scheduled yet.")
 # ---------- Rituals ----------
 elif page == "🪔 Rituals":
     st.title(f"🪔 Rituals & Guruji — {selected_profile} View")
-    tab1,tab2 = st.tabs(["Rituals","Guruji"])
+    tab1, tab2 = st.tabs(["🪔 Rituals & Samagri Tracker", "🕉️ Guruji & Pandit Coordination"])
+    
     with tab1:
+        st.markdown("### Ceremony & Puja Samagri Checklist")
+        
+        ritual_suggestions = [
+            "Sakhar Puda (Engagement)",
+            "Kelvan / Devdakshina",
+            "Simant Puja (Welcome Ceremony)",
+            "Dev Devak & Gauri Har Puja",
+            "Halad Chadavane (Haldi)",
+            "Mangalashtak & Wedding Ceremony",
+            "Satyanarayan Mahapuja",
+            "Reception / Post-Wedding Party"
+        ]
+        
+        all_samagri_suggestions = [
+            "Coconut (Shreephal)", "Betel Nuts (Supari)", "Betel Leaves (Paan)",
+            "Haldi (Turmeric Powder)", "Kumkum / Astha", "Akshata (Colored Rice)",
+            "Mango Leaves Toran", "Flower Garlands", "Camphor (Kapoor)",
+            "Incense Sticks (Agarbatti)", "Ghee & Cotton Wicks", "Panchamrut Ingredients"
+        ]
+        
+        existing_rituals = filter_by_side(list_rows("rituals", st.session_state.wedding_id, limit=500))
+        added_ceremony_names = set()
+        
+        for r in existing_rituals:
+            raw_n = r.get('notes') or ''
+            if "Ceremony:" in raw_n:
+                for p in raw_n.split("||"):
+                    if "Ceremony:" in p:
+                        added_ceremony_names.add(p.replace("Ceremony:", "").strip().lower())
+                        
+        available_ritual_suggestions = [s for s in ritual_suggestions if s.split("(")[0].strip().lower() not in added_ceremony_names]
+        
+        selected_ritual_sugg = st.selectbox(
+            "💡 Quick Ceremony Template", 
+            ["-- Select a traditional ritual or type below --"] + available_ritual_suggestions, 
+            key="ritual_sugg"
+        )
+        default_ritual_name = selected_ritual_sugg if selected_ritual_sugg != "-- Select a traditional ritual or type below --" else ""
+
         with st.form("ritual_form"):
-            ritual = st.text_input("Ritual / Ceremony")
-            rdate = st.date_input("Date", value=wd)
-            notes = st.text_input("Items / Notes")
-            if st.form_submit_button("➕ Add Ritual"):
+            ritual = st.text_input("Ritual / Ceremony Name", value=default_ritual_name, placeholder="e.g., Halad Chadavane")
+            
+            st.markdown("##### 🛒 Select or Add Required Samagri Items")
+            selected_samagri = st.multiselect("Common Puja Items", all_samagri_suggestions, default=[])
+            custom_samagri = st.text_input("Additional Custom Items (comma separated)", placeholder="e.g., Silk vastra, Silver coin, specific sweets")
+            
+            additional_notes = st.text_input("Muhurat / Location & Extra Notes", placeholder="e.g., Auspicious time: 10:30 AM at Banquet Hall")
+            
+            if st.form_submit_button("➕ Add Ritual & Samagri List"):
                 if is_configured() and ritual:
-                    current_side_val = st.session_state.get("selected_side", "bride")
-                    insert_row("rituals", {
-                        "wedding_id":st.session_state.wedding_id,
-                        "side": current_side_val if current_side_val != "both" else "common",
-                        "name":ritual,"event_date":rdate.isoformat(),"notes":notes
-                    })
-                    st.success("Ritual added.")
-                    st.rerun()
-        rituals = filter_by_side(list_rows("rituals", st.session_state.wedding_id, limit=500))
-        st.dataframe(pd.DataFrame(rituals) if rituals else pd.DataFrame(), use_container_width=True, hide_index=True)
+                    clean_input_ritual = ritual.split("(")[0].strip().lower()
+                    is_duplicate = any(clean_input_ritual in existing_name for existing_name in added_ceremony_names)
+                    
+                    if is_duplicate:
+                        st.error(f"⚠️ '{ritual}' has already been added! You can edit it from the list below instead.")
+                    else:
+                        current_side_val = st.session_state.get("selected_side", "bride")
+                        
+                        all_items = selected_samagri.copy()
+                        if custom_samagri:
+                            all_items.extend([i.strip() for i in custom_samagri.split(",") if i.strip()])
+                        
+                        samagri_str = " | ".join(all_items) if all_items else "None specified"
+                        combined_notes = f"Ceremony: {ritual} || Samagri Items: {samagri_str} || Notes: {additional_notes}".strip(" ||")
+                        
+                        insert_row("rituals", {
+                            "wedding_id": st.session_state.wedding_id,
+                            "side": current_side_val if current_side_val != "both" else "common",
+                            "notes": combined_notes
+                        })
+                        st.success("Ritual and Samagri checklist added successfully!")
+                        st.rerun()
+                    
+        st.markdown("---")
+        if existing_rituals:
+            for r in existing_rituals:
+                raw_notes = r.get('notes') or ''
+                r_id = r.get('id')
+                
+                ceremony_name = "Ceremony"
+                samagri_items = []
+                extra_notes = ""
+                
+                if "Ceremony:" in raw_notes:
+                    parts = raw_notes.split("||")
+                    for p in parts:
+                        if "Ceremony:" in p:
+                            ceremony_name = p.replace("Ceremony:", "").strip()
+                        elif "Samagri Items:" in p:
+                            s_text = p.replace("Samagri Items:", "").strip()
+                            samagri_items = [item.strip() for item in s_text.split("|") if item.strip()]
+                        elif "Notes:" in p:
+                            extra_notes = p.replace("Notes:", "").strip()
+                else:
+                    ceremony_name = raw_notes[:40]
+                    samagri_items = [raw_notes]
+
+                with st.expander(f"🪔 {ceremony_name}", expanded=False):
+                    if samagri_items:
+                        st.markdown("**🛒 Required Samagri:**")
+                        for item in samagri_items:
+                            st.markdown(f"* {item}")
+                    if extra_notes:
+                        st.markdown(f"**📝 Notes / Muhurat:** {extra_notes}")
+                    
+                    st.markdown("---")
+                    st.markdown("###### ✏️ Edit Ceremony Details")
+                    with st.form(key=f"edit_ritual_form_{r_id}"):
+                        edit_ceremony = st.text_input("Ceremony Name", value=ceremony_name, key=f"edit_c_name_{r_id}")
+                        
+                        default_selected = [i for i in samagri_items if i in all_samagri_suggestions]
+                        edit_samagri = st.multiselect("Select Samagri Items", all_samagri_suggestions, default=default_selected, key=f"edit_samagri_{r_id}")
+                        
+                        other_customs = [i for i in samagri_items if i not in all_samagri_suggestions]
+                        edit_custom = st.text_input("Additional Custom Items (comma separated)", value=", ".join(other_customs), key=f"edit_custom_{r_id}")
+                        
+                        edit_notes = st.text_input("Notes / Muhurat", value=extra_notes, key=f"edit_notes_{r_id}")
+                        
+                        col_save, col_del = st.columns(2)
+                        is_updated = col_save.form_submit_button("💾 Update Ceremony")
+                        is_deleted = col_del.form_submit_button("🗑️ Delete Ceremony")
+                        
+                        if is_updated:
+                            if is_configured() and edit_ceremony:
+                                final_items = edit_samagri.copy()
+                                if edit_custom:
+                                    final_items.extend([i.strip() for i in edit_custom.split(",") if i.strip()])
+                                
+                                new_samagri_str = " | ".join(final_items) if final_items else "None specified"
+                                new_combined_notes = f"Ceremony: {edit_ceremony} || Samagri Items: {new_samagri_str} || Notes: {edit_notes}".strip(" ||")
+                                
+                                update_row("rituals", r_id, {"notes": new_combined_notes})
+                                st.success("Ritual updated successfully!")
+                                st.rerun()
+                                
+                        if is_deleted:
+                            if is_configured():
+                                delete_row("rituals", r_id)
+                                st.success("Ritual deleted!")
+                                st.rerun()
+        else:
+            st.info("No rituals logged yet. Use the form above to plan your ceremonies and track required items.")
+
     with tab2:
+        st.markdown("### Guruji / Pandit Ji Directory & Dakshina")
+        
         with st.form("guruji_form"):
-            guru = st.text_input("Guruji name")
-            phone = st.text_input("Phone")
-            fee = st.number_input("Fee", min_value=0.0, step=500.0)
-            notes = st.text_input("Notes")
+            gc_cols = st.columns(3)
+            guru = gc_cols[0].text_input("Guruji Name", placeholder="e.g., Joshi Guruji")
+            phone = gc_cols[1].text_input("Phone Number (Digits only)", placeholder="e.g., 9876543210")
+            fee = gc_cols[2].number_input("Dakshina / Fee (₹)", min_value=0.0, step=500.0, format="%.2f")
+            
+            notes = st.text_input("Logistics Notes", placeholder="e.g., Samagri list provided, transport required")
+            
             if st.form_submit_button("➕ Save Guruji"):
-                if is_configured() and guru:
-                    current_side_val = st.session_state.get("selected_side", "bride")
-                    insert_row("guruji", {
-                        "wedding_id":st.session_state.wedding_id,
-                        "side": current_side_val if current_side_val != "both" else "common",
-                        "name":guru,"phone":phone,"fee":fee,"notes":notes
-                    })
-                    st.success("Guruji saved.")
-                    st.rerun()
+                phone_clean = ''.join(filter(str.isdigit, phone))
+                if not guru:
+                    st.error("Please enter Guruji's name.")
+                elif not phone_clean or len(phone_clean) < 10:
+                    st.error("⚠️ Invalid phone number! Please enter a valid phone number with at least 10 digits.")
+                else:
+                    if is_configured():
+                        combined_guruji_data = f"Guruji: {guru} || Phone: {phone} || Dakshina/Fee: ₹{fee:,.2f} || Notes: {notes}".strip(" ||")
+                        current_side_val = st.session_state.get("selected_side", "bride")
+                        
+                        insert_row("guruji", {
+                            "wedding_id": st.session_state.wedding_id,
+                            "side": current_side_val if current_side_val != "both" else "common",
+                            "notes": combined_guruji_data
+                        })
+                        st.success("Guruji saved successfully!")
+                        st.rerun()
+                    
+        st.markdown("---")
         guruji = filter_by_side(list_rows("guruji", st.session_state.wedding_id, limit=100))
-        st.dataframe(pd.DataFrame(guruji) if guruji else pd.DataFrame(), use_container_width=True, hide_index=True)
+        
+        if guruji:
+            for g in guruji:
+                raw_g_notes = g.get('notes') or ''
+                g_id = g.get('id')
+                
+                g_name = "Guruji"
+                g_phone = "N/A"
+                g_fee = "N/A"
+                g_notes = ""
+                
+                if "Guruji:" in raw_g_notes:
+                    g_parts = raw_g_notes.split("||")
+                    for gp in g_parts:
+                        if "Guruji:" in gp:
+                            g_name = gp.replace("Guruji:", "").strip()
+                        elif "Phone:" in gp:
+                            g_phone = gp.replace("Phone:", "").strip()
+                        elif "Dakshina/Fee:" in gp:
+                            g_fee = gp.replace("Dakshina/Fee:", "").strip()
+                        elif "Notes:" in gp:
+                            g_notes = gp.replace("Notes:", "").strip()
+                else:
+                    g_name = raw_g_notes[:40] if raw_g_notes else "Guruji"
+
+                with st.expander(f"🕉️ {g_name} ({g_fee})", expanded=False):
+                    with st.form(key=f"edit_guruji_form_{g_id}"):
+                        eg_guru = st.text_input("Guruji Name", value=g_name, key=f"eg_guru_{g_id}")
+                        eg_phone = st.text_input("Phone Number", value=g_phone, key=f"eg_phone_{g_id}")
+                        eg_fee_str = st.text_input("Dakshina / Fee", value=g_fee, key=f"eg_fee_{g_id}")
+                        eg_notes = st.text_input("Notes", value=g_notes, key=f"eg_notes_{g_id}")
+                        
+                        eg_save, eg_del = st.columns(2)
+                        is_g_updated = eg_save.form_submit_button("💾 Update Guruji")
+                        is_g_deleted = eg_del.form_submit_button("🗑️ Remove Guruji")
+                        
+                        if is_g_updated:
+                            phone_digits = ''.join(filter(str.isdigit, eg_phone))
+                            if not phone_digits or len(phone_digits) < 10:
+                                st.error("⚠️ Invalid phone number! Must be at least 10 digits.")
+                            else:
+                                if is_configured():
+                                    new_combined_guruji = f"Guruji: {eg_guru} || Phone: {eg_phone} || Dakshina/Fee: {eg_fee_str} || Notes: {eg_notes}".strip(" ||")
+                                    update_row("guruji", g_id, {"notes": new_combined_guruji})
+                                    st.success("Guruji details updated successfully!")
+                                    st.rerun()
+                                    
+                        if is_g_deleted:
+                            if is_configured():
+                                delete_row("guruji", g_id)
+                                st.success("Guruji removed!")
+                                st.rerun()
+        else:
+            st.info("No Guruji or priest details added yet.")
 
 # ---------- Logistics ----------
 elif page == "🎪 Logistics":
-    st.title(f"🎪 Logistics — {selected_profile} View")
+    st.title(f"🎪 Logistics & Venue Management — {selected_profile} View")
+    
+    # Pre-configured intelligent category-wise suggestions for wedding logistics
+    logistics_templates = {
+        "Tent & Setup": [
+            "Main Mandap Structure & Setup",
+            "Weatherproofing / Waterproof Tent Cover",
+            "Stage Backdrop & Seating Sofa for Couple",
+            "Dining Area Tables & Chair Arrangements",
+            "Green Rooms / Changing Rooms for Bride & Groom",
+            "Power Generators & Backup Lighting"
+        ],
+        "Decoration & Lighting": [
+            "Entrance Floral Arch & Rangoli Setup",
+            "Warm Fairy Lights & Canopy Ceiling Drapes",
+            "Traditional Samai Lamps & Flower Pathways",
+            "Photo Booth Backdrop with Props",
+            "Mandap Floral Pillar Arrangements"
+        ],
+        "Transport & Parking": [
+            "Vintage Car / Luxury Car for Groom's Entry",
+            "Bus / Cab Coordination for Outstation Guests",
+            "Airport Pickup & Drop Schedule",
+            "Valet Parking Signage & Attendants",
+            "Dedicated Parking Space Marking"
+        ],
+        "Welcome Desk & Hospitality": [
+            "Welcome Hamper / Swag Bags for Guests",
+            "Traditional Welcome Drinks Counter",
+            "Rose Water & Ittar Sprayer at Entrance",
+            "Guest Directory & Sign-in Book",
+            "Umbrellas & Sunshades at Gate"
+        ],
+        "Gifts & Favors (Return Gifts)": [
+            "Silver Coins / Kinds for Close Relatives",
+            "Traditional Thamboolam Bags (Coconut, Supari, Paan)",
+            "Return Gift Boxes for Guests",
+            "Haldi/Mehendi Giveaway Favors",
+            "Kids Return Activity Kits"
+        ],
+        "Emergency Kit & Utilities": [
+            "First Aid Box & Basic Medications (Painkillers, Antacids, Band-Aids)",
+            "Safety Pins, Bitch Pins, & Sewing Kit for Wardrobe Malfunctions",
+            "Tissue Papers, Wet Wipes, & Hand Sanitizers",
+            "Mobile Phone Charging Station & Multi-pin Cables",
+            "Umbrellas & Extra Slippers / Flip-flops"
+        ]
+    }
+
     with st.form("logistics_form"):
-        category = st.selectbox("Category", ["Tent","Decoration","Transport","Parking","Welcome Desk","Gifts","Emergency Kit","Custom"])
-        item = st.text_input("Item / Requirement")
-        owner = st.text_input("Responsible person")
-        status = st.selectbox("Status", ["Planned","Booked","Done","Pending"])
-        notes = st.text_input("Notes")
-        if st.form_submit_button("➕ Add Logistics Item"):
+        st.markdown("### ➕ Add Logistics / Event Item")
+        cat_cols = st.columns(2)
+        category = cat_cols[0].selectbox(
+            "Category", 
+            ["Tent & Setup", "Decoration & Lighting", "Transport & Parking", "Welcome Desk & Hospitality", "Gifts & Favors (Return Gifts)", "Emergency Kit & Utilities", "Custom"]
+        )
+        
+        available_item_suggestions = logistics_templates.get(category, [])
+        selected_item_sugg = cat_cols[1].selectbox(
+            "💡 Quick Suggestion (Optional)", 
+            ["-- Select suggestion or type custom below --"] + available_item_suggestions
+        )
+        
+        default_item_name = selected_item_sugg if selected_item_sugg != "-- Select suggestion or type custom below --" else ""
+
+        item = st.text_input("Item / Requirement Name", value=default_item_name, placeholder="e.g., Entrance Floral Arch")
+        
+        det_cols = st.columns(3)
+        owner = det_cols[0].text_input("Responsible Person / Vendor", placeholder="e.g., Sharma Decorators")
+        status = det_cols[1].selectbox("Status", ["Planned", "Booked / Confirmed", "In Progress", "Done"])
+        cost = det_cols[2].number_input("Estimated Cost (₹)", min_value=0.0, step=1000.0, format="%.2f")
+        
+        notes = st.text_input("Logistics Notes / Venue Details", placeholder="e.g., Delivery required by 6:00 AM before guest arrival")
+        
+        if st.form_submit_button("➕ Save Logistics Item"):
             if is_configured() and item:
                 current_side_val = st.session_state.get("selected_side", "bride")
+                
+                # Pack ALL details into the single 'notes' column
+                combined_logistics_notes = f"Category: {category} || Item: {item} || Owner: {owner} || Status: {status} || Cost: ₹{cost:,.2f} || Notes: {notes}".strip(" ||")
+                
                 insert_row("logistics", {
-                    "wedding_id":st.session_state.wedding_id,
+                    "wedding_id": st.session_state.wedding_id,
                     "side": current_side_val if current_side_val != "both" else "common",
-                    "category":category,"item":item,"owner":owner,"status":status,"notes":notes
+                    "notes": combined_logistics_notes
                 })
-                st.success("Item added.")
+                st.success("Logistics item added successfully!")
                 st.rerun()
+
+    st.markdown("---")
+    st.markdown("### 📋 Logistics & Venue Checklist Directory")
+    
     logistics = filter_by_side(list_rows("logistics", st.session_state.wedding_id, limit=500))
-    st.dataframe(pd.DataFrame(logistics) if logistics else pd.DataFrame(), use_container_width=True, hide_index=True)
-
-# ---------- Memories ----------
-elif page == "📸 Memories":
-    st.title(f"📸 Photography & Memories — {selected_profile} View")
-    with st.form("photo_form"):
-        event = st.text_input("Event")
-        photo = st.text_input("Photographer / Team")
-        date_ = st.date_input("Date", value=wd)
-        shot = st.text_area("Must-have shots / notes")
-        if st.form_submit_button("➕ Add Photography Event"):
-            if is_configured() and event:
-                current_side_val = st.session_state.get("selected_side", "bride")
-                insert_row("photography", {
-                    "wedding_id":st.session_state.wedding_id,
-                    "side": current_side_val if current_side_val != "both" else "common",
-                    "event":event,"photographer":photo,"event_date":date_.isoformat(),"shot_list":shot
-                })
-                st.success("Photography event added.")
+    
+    if logistics:
+        table_data = []
+        for l in logistics:
+            l_id = l.get('id')
+            raw_l_notes = l.get('notes') or ''
+            
+            parsed_category = "General"
+            parsed_item = "Unnamed Item"
+            parsed_owner = ""
+            parsed_status = "Planned"
+            parsed_cost = "₹0.00"
+            parsed_notes = ""
+            
+            # Unpack the fields from the single notes column
+            if "||" in raw_l_notes or ":" in raw_l_notes:
+                l_parts = raw_l_notes.split("||")
+                for lp in l_parts:
+                    lp_stripped = lp.strip()
+                    if lp_stripped.startswith("Category:"):
+                        parsed_category = lp_stripped.replace("Category:", "").strip()
+                    elif lp_stripped.startswith("Item:"):
+                        parsed_item = lp_stripped.replace("Item:", "").strip()
+                    elif lp_stripped.startswith("Owner:"):
+                        parsed_owner = lp_stripped.replace("Owner:", "").strip()
+                    elif lp_stripped.startswith("Status:"):
+                        parsed_status = lp_stripped.replace("Status:", "").strip()
+                    elif lp_stripped.startswith("Cost:"):
+                        parsed_cost = lp_stripped.replace("Cost:", "").strip()
+                    elif lp_stripped.startswith("Notes:"):
+                        parsed_notes = lp_stripped.replace("Notes:", "").strip()
+            else:
+                # Fallback for old simple text data
+                parsed_item = raw_l_notes[:50]
+            
+            table_data.append({
+                "Category": parsed_category,
+                "Item / Requirement": parsed_item,
+                "Responsible Person": parsed_owner,
+                "Status": parsed_status,
+                "Est. Cost": parsed_cost,
+                "Notes": parsed_notes,
+                "Delete": False,
+                "ID": l_id
+            })
+        
+        edited_logistics_df = st.data_editor(
+            pd.DataFrame(table_data)[["Category", "Item / Requirement", "Responsible Person", "Status", "Est. Cost", "Notes", "Delete"]],
+            use_container_width=True,
+            hide_index=True,
+            key="logistics_table_editor"
+        )
+        
+        if st.button("💾 Save Logistics Updates", key="save_logistics_table"):
+            if is_configured():
+                for idx, row in edited_logistics_df.iterrows():
+                    l_id = table_data[idx]["ID"]
+                    if row["Delete"]:
+                        delete_row("logistics", l_id)
+                    else:
+                        updated_cat = row["Category"]
+                        updated_item = row["Item / Requirement"]
+                        updated_owner = row["Responsible Person"]
+                        updated_status = row["Status"]
+                        updated_cost = row["Est. Cost"]
+                        updated_notes_text = row["Notes"]
+                        
+                        # Re-pack it exactly as we saved it
+                        new_notes_string = f"Category: {updated_cat} || Item: {updated_item} || Owner: {updated_owner} || Status: {updated_status} || Cost: {updated_cost} || Notes: {updated_notes_text}".strip(" ||")
+                        
+                        update_row("logistics", l_id, {
+                            "notes": new_notes_string
+                        })
+                st.success("Logistics updated successfully!")
                 st.rerun()
-    photography = filter_by_side(list_rows("photography", st.session_state.wedding_id, limit=500))
-    st.dataframe(pd.DataFrame(photography) if photography else pd.DataFrame(), use_container_width=True, hide_index=True)
+    else:
+        st.info("No logistics or venue items added yet. Use the form above to build your plan.")
 
-# ---------- Settings ----------
-elif page == "⚙️ Settings":
-    st.title("⚙️ Settings")
-    st.subheader("💒 Profile Mode Active")
-    st.write(f"Currently viewing: **{selected_profile}**")
-    st.subheader("📥 Excel Import / 📤 Excel Export")
-    st.info("The project includes a safe Excel import/export service. First configure Supabase and run the schema. Then use the importer script to map your actual bride/groom workbook sheets into the corresponding tables.")
-    st.code("python tools/import_excel.py --groom path/to/groom.xlsx --bride path/to/bride.xlsx", language="bash")
-    st.code("python tools/export_excel.py --output wedding_backup.xlsx", language="bash")
-    st.subheader("Wedding Settings")
-    st.write(f"Wedding date: **{wd.strftime('%d %B %Y')}**")
-    st.write("Wedding ID:", st.session_state.wedding_id)
+# ---------- Info, Stays & Memories ----------
+elif page == "📋 Info, Stays & Memories":
+    st.title(f"📋 Info, Stays & Memories — {selected_profile} View")
+    
+    tab_hub, tab_trans, tab_contacts, tab_mem = st.tabs([
+        "🏨 Hotels & Venues", 
+        "🚗 Travel & Parking", 
+        "📞 Emergency & Helplines",
+        "📸 Media & Album Links"
+    ])
+    
+    with tab_hub:
+        st.markdown("### 🏨 Hotels & Venue Directory")
+        st.markdown("Keep all important hotel addresses, room allocation lists, and Google Maps location links handy for family and outstation guests.")
+        
+        with st.form("hotel_form"):
+            h_cols = st.columns(2)
+            hotel_name = h_cols[0].text_input("Hotel / Accommodation Name", placeholder="e.g., Hotel Sheraton Grand")
+            map_link = h_cols[1].text_input("Google Maps Location Link", placeholder="https://maps.app.goo.gl/...")
+            
+            loc_cols = st.columns(2)
+            contact_person = loc_cols[0].text_input("Hotel Contact / Desk Manager", placeholder="e.g., Manager Mr. Kulkarni")
+            contact_number = loc_cols[1].text_input("Contact Number", placeholder="e.g., 9876543210")
+            
+            hotel_notes = st.text_input("Room Details / Check-in Info", placeholder="e.g., Check-in at 12 PM, Rooms 201-210 booked for family")
+            
+            if st.form_submit_button("➕ Save Hotel / Venue Details"):
+                if is_configured() and hotel_name:
+                    clean_contact_num = contact_number.strip()
+                    if clean_contact_num:
+                        digits_only = "".join([c for c in clean_contact_num if c.isdigit()])
+                        if not digits_only or len(digits_only) != len(clean_contact_num) or not (7 <= len(digits_only) <= 15):
+                            st.error("Please enter a valid numeric phone number containing between 7 and 15 digits.")
+                            st.stop()
+
+                    current_side_val = st.session_state.get("selected_side", "bride")
+                    
+                    combined_hotel_notes = f"RecordType: Hotel || HotelName: {hotel_name} || MapURL: {map_link} || ContactPerson: {contact_person} || ContactNumber: {contact_number} || Notes: {hotel_notes}".strip(" ||")
+                    
+                    insert_row("photography", {
+                        "wedding_id": st.session_state.wedding_id,
+                        "side": current_side_val if current_side_val != "both" else "common",
+                        "notes": combined_hotel_notes
+                    })
+                    st.success("Hotel and venue information saved successfully!")
+                    st.rerun()
+                    
+        st.markdown("---")
+        st.markdown("### 📍 Saved Hotels & Venue Directory")
+        
+        all_records = filter_by_side(list_rows("photography", st.session_state.wedding_id, limit=500))
+        hotels = [r for r in all_records if "RecordType: Hotel" in (r.get('notes') or '') or "HotelName:" in (r.get('notes') or '')]
+        
+        if hotels:
+            for h in hotels:
+                h_id = h.get('id')
+                raw_h_notes = h.get('notes') or ''
+                
+                h_name = "Hotel Stay"
+                h_map = ""
+                h_contact_person = ""
+                h_contact_num = ""
+                h_notes = ""
+                
+                for part in raw_h_notes.split("||"):
+                    ps = part.strip()
+                    if ps.startswith("HotelName:"):
+                        h_name = ps.replace("HotelName:", "").strip()
+                    elif ps.startswith("MapURL:"):
+                        h_map = ps.replace("MapURL:", "").strip()
+                    elif ps.startswith("ContactPerson:"):
+                        h_contact_person = ps.replace("ContactPerson:", "").strip()
+                    elif ps.startswith("ContactNumber:"):
+                        h_contact_num = ps.replace("ContactNumber:", "").strip()
+                    elif ps.startswith("Contact:"): # Backward compatibility
+                        h_contact_person = ps.replace("Contact:", "").strip()
+                    elif ps.startswith("Notes:"):
+                        h_notes = ps.replace("Notes:", "").strip()
+
+                display_contact = f"{h_contact_person} ({h_contact_num})" if h_contact_num else h_contact_person
+
+                with st.expander(f"🏨 {h_name}", expanded=False):
+                    if h_map:
+                        st.markdown(f"🗺️ **[Open Location in Google Maps]({h_map})**")
+                    if display_contact:
+                        st.markdown(f"📞 **Contact Desk:** {display_contact}")
+                    if h_notes:
+                        st.markdown(f"📝 **Details:** {h_notes}")
+                        
+                    st.markdown("---")
+                    st.markdown("###### ✏️ Edit Hotel / Venue Information")
+                    with st.form(key=f"edit_hotel_form_{h_id}"):
+                        eh_name = st.text_input("Hotel / Venue Name", value=h_name, key=f"eh_name_{h_id}")
+                        eh_map = st.text_input("Google Maps Link", value=h_map, key=f"eh_map_{h_id}")
+                        eh_cp = st.text_input("Contact Person", value=h_contact_person, key=f"eh_cp_{h_id}")
+                        eh_cnum = st.text_input("Contact Number", value=h_contact_num, key=f"eh_cnum_{h_id}")
+                        eh_notes = st.text_input("Notes / Room Info", value=h_notes, key=f"eh_notes_{h_id}")
+                        
+                        col_hs, col_hd = st.columns(2)
+                        if col_hs.form_submit_button("💾 Update Hotel"):
+                            if is_configured() and eh_name:
+                                clean_eh_cnum = eh_cnum.strip()
+                                if clean_eh_cnum:
+                                    digits_only = "".join([c for c in clean_eh_cnum if c.isdigit()])
+                                    if not digits_only or len(digits_only) != len(clean_eh_cnum) or not (7 <= len(digits_only) <= 15):
+                                        st.error("Please enter a valid numeric phone number containing between 7 and 15 digits.")
+                                        st.stop()
+
+                                new_h_notes = f"RecordType: Hotel || HotelName: {eh_name} || MapURL: {eh_map} || ContactPerson: {eh_cp} || ContactNumber: {eh_cnum} || Notes: {eh_notes}".strip(" ||")
+                                update_row("photography", h_id, {"notes": new_h_notes})
+                                st.success("Hotel details updated successfully!")
+                                st.rerun()
+                        if col_hd.form_submit_button("🗑️ Delete Hotel"):
+                            if is_configured():
+                                delete_row("photography", h_id)
+                                st.success("Hotel details removed!")
+                                st.rerun()
+        else:
+            st.info("No hotel stays or venue locations logged yet. Use the form above to pin locations and share maps with family.")
+
+    with tab_trans:
+        st.markdown("### 🚗 Travel, Pickup & Parking Information")
+        st.markdown("Share cab coordination schedules, airport pickup instructions, and designated parking directions for guests arriving from outstation.")
+        
+        with st.form("travel_info_form"):
+            t_cols = st.columns(2)
+            travel_title = t_cols[0].text_input("Title / Route", placeholder="e.g., Airport Pickup Coordinator - Terminal 2")
+            travel_map = t_cols[1].text_input("Important Pin / Maps Link (Optional)", placeholder="https://maps.app.goo.gl/...")
+            
+            t_det = st.columns(2)
+            driver_name = t_det[0].text_input("Coordinator / Driver Name", placeholder="e.g., Ramesh Kumar")
+            driver_phone = t_det[1].text_input("Coordinator / Driver Phone", placeholder="e.g., 9876543210")
+            
+            travel_notes = st.text_input("Schedule / Instructions", placeholder="e.g., Guest flight arrives at 6:30 PM. Placard name: Sharma Family")
+            
+            if st.form_submit_button("➕ Save Travel Info"):
+                if is_configured() and travel_title:
+                    clean_phone = driver_phone.strip()
+                    if clean_phone:
+                        digits_only = "".join([c for c in clean_phone if c.isdigit()])
+                        if not digits_only or len(digits_only) != len(clean_phone) or not (7 <= len(digits_only) <= 15):
+                            st.error("Please enter a valid numeric phone number containing between 7 and 15 digits.")
+                            st.stop()
+
+                    current_side_val = st.session_state.get("selected_side", "bride")
+                    
+                    combined_travel_notes = f"RecordType: Travel || TravelTitle: {travel_title} || DriverName: {driver_name} || DriverPhone: {driver_phone} || MapURL: {travel_map} || Notes: {travel_notes}".strip(" ||")
+                    
+                    insert_row("photography", {
+                        "wedding_id": st.session_state.wedding_id,
+                        "side": current_side_val if current_side_val != "both" else "common",
+                        "notes": combined_travel_notes
+                    })
+                    st.success("Travel information saved successfully!")
+                    st.rerun()
+                    
+        st.markdown("---")
+        st.markdown("### 📋 Saved Travel & Pickup Instructions")
+        
+        all_records = filter_by_side(list_rows("photography", st.session_state.wedding_id, limit=500))
+        travel_items = [r for r in all_records if "RecordType: Travel" in (r.get('notes') or '')]
+        
+        if travel_items:
+            for ti in travel_items:
+                ti_id = ti.get('id')
+                raw_ti_notes = ti.get('notes') or ''
+                
+                t_title = "Travel Info"
+                t_driver_name = ""
+                t_driver_phone = ""
+                t_map = ""
+                t_notes = ""
+                
+                for part in raw_ti_notes.split("||"):
+                    ps = part.strip()
+                    if ps.startswith("TravelTitle:"):
+                        t_title = ps.replace("TravelTitle:", "").strip()
+                    elif ps.startswith("DriverName:"):
+                        t_driver_name = ps.replace("DriverName:", "").strip()
+                    elif ps.startswith("DriverPhone:"):
+                        t_driver_phone = ps.replace("DriverPhone:", "").strip()
+                    elif ps.startswith("Contact:"): # Backward compatibility
+                        t_driver_phone = ps.replace("Contact:", "").strip()
+                    elif ps.startswith("MapURL:"):
+                        t_map = ps.replace("MapURL:", "").strip()
+                    elif ps.startswith("Notes:"):
+                        t_notes = ps.replace("Notes:", "").strip()
+
+                display_driver = f"{t_driver_name} ({t_driver_phone})" if t_driver_phone else t_driver_name
+
+                with st.expander(f"🚗 {t_title}", expanded=False):
+                    if display_driver:
+                        st.markdown(f"📞 **Contact / Vendor:** {display_driver}")
+                    if t_map:
+                        st.markdown(f"🗺️ **[Open Location / Pin Link]({t_map})**")
+                    if t_notes:
+                        st.markdown(f"📝 **Instructions:** {t_notes}")
+                        
+                    st.markdown("---")
+                    st.markdown("###### ✏️ Edit Travel Info")
+                    with st.form(key=f"edit_travel_form_{ti_id}"):
+                        et_title = st.text_input("Title / Route", value=t_title, key=f"et_title_{ti_id}")
+                        et_dname = st.text_input("Coordinator / Driver Name", value=t_driver_name, key=f"et_dname_{ti_id}")
+                        et_dphone = st.text_input("Coordinator / Driver Phone", value=t_driver_phone, key=f"et_dphone_{ti_id}")
+                        et_map = st.text_input("Map Link", value=t_map, key=f"et_map_{ti_id}")
+                        et_notes = st.text_input("Instructions", value=t_notes, key=f"et_notes_{ti_id}")
+                        
+                        col_ts, col_td = st.columns(2)
+                        if col_ts.form_submit_button("💾 Update Travel"):
+                            if is_configured() and et_title:
+                                clean_et_phone = et_dphone.strip()
+                                if clean_et_phone:
+                                    digits_only = "".join([c for c in clean_et_phone if c.isdigit()])
+                                    if not digits_only or len(digits_only) != len(clean_et_phone) or not (7 <= len(digits_only) <= 15):
+                                        st.error("Please enter a valid numeric phone number containing between 7 and 15 digits.")
+                                        st.stop()
+
+                                new_t_notes = f"RecordType: Travel || TravelTitle: {et_title} || DriverName: {et_dname} || DriverPhone: {et_dphone} || MapURL: {et_map} || Notes: {et_notes}".strip(" ||")
+                                update_row("photography", ti_id, {"notes": new_t_notes})
+                                st.success("Travel details updated successfully!")
+                                st.rerun()
+                        if col_td.form_submit_button("🗑️ Delete Travel"):
+                            if is_configured():
+                                delete_row("photography", ti_id)
+                                st.success("Travel detail removed!")
+                                st.rerun()
+        else:
+            st.info("No travel or pickup details added yet. Use the form above to coordinate transit.")
+
+    with tab_contacts:
+        st.markdown("### 📞 Emergency & Family Helpline Directory")
+        st.markdown("Keep key emergency phone numbers handy (e.g., event coordinators, medical assistance, caterer lead, and key family members managing operations).")
+        
+        with st.form("emergency_contact_form"):
+            c_cols = st.columns(2)
+            contact_name = c_cols[0].text_input("Contact Name", placeholder="e.g., Event Manager - Mr. Patil")
+            phone_number = c_cols[1].text_input("Phone Number", placeholder="e.g., 9876543210")
+            
+            alt_info = st.text_input("Alternative Info / Availability / Role", placeholder="e.g., Available 24/7 at Banquet Entrance")
+            
+            if st.form_submit_button("➕ Save Helpline Contact"):
+                if is_configured() and contact_name and phone_number:
+                    clean_phone = phone_number.strip()
+                    digits_only = "".join([c for c in clean_phone if c.isdigit()])
+                    if not digits_only or len(digits_only) != len(clean_phone) or not (7 <= len(digits_only) <= 15):
+                        st.error("Please enter a valid numeric phone number containing between 7 and 15 digits.")
+                        st.stop()
+
+                    current_side_val = st.session_state.get("selected_side", "bride")
+                    
+                    combined_contact_notes = f"RecordType: Contact || ContactName: {contact_name} || Phone: {phone_number} || Notes: {alt_info}".strip(" ||")
+                    
+                    insert_row("photography", {
+                        "wedding_id": st.session_state.wedding_id,
+                        "side": current_side_val if current_side_val != "both" else "common",
+                        "notes": combined_contact_notes
+                    })
+                    st.success("Emergency helpline contact saved successfully!")
+                    st.rerun()
+                    
+        st.markdown("---")
+        st.markdown("### 📋 Saved Helpline Contacts")
+        
+        all_records = filter_by_side(list_rows("photography", st.session_state.wedding_id, limit=500))
+        contacts = [r for r in all_records if "RecordType: Contact" in (r.get('notes') or '')]
+        
+        if contacts:
+            for co in contacts:
+                co_id = co.get('id')
+                raw_co_notes = co.get('notes') or ''
+                
+                c_name = "Contact"
+                c_phone = ""
+                c_notes = ""
+                
+                for part in raw_co_notes.split("||"):
+                    ps = part.strip()
+                    if ps.startswith("ContactName:"):
+                        c_name = ps.replace("ContactName:", "").strip()
+                    elif ps.startswith("Phone:"):
+                        c_phone = ps.replace("Phone:", "").strip()
+                    elif ps.startswith("Notes:"):
+                        c_notes = ps.replace("Notes:", "").strip()
+
+                with st.expander(f"📞 {c_name} — 📱 {c_phone}", expanded=False):
+                    if c_notes:
+                        st.markdown(f"📝 **Details / Availability:** {c_notes}")
+                        
+                    st.markdown("---")
+                    st.markdown("###### ✏️ Edit Contact Details")
+                    with st.form(key=f"edit_contact_form_{co_id}"):
+                        ec_name = st.text_input("Contact Name", value=c_name, key=f"ec_name_{co_id}")
+                        ec_phone = st.text_input("Phone Number", value=c_phone, key=f"ec_phone_{co_id}")
+                        ec_notes = st.text_input("Availability / Notes", value=c_notes, key=f"ec_notes_{co_id}")
+                        
+                        col_cs, col_cd = st.columns(2)
+                        if col_cs.form_submit_button("💾 Update Contact"):
+                            if is_configured() and ec_name:
+                                clean_ec_phone = ec_phone.strip()
+                                ec_digits = "".join([c for c in clean_ec_phone if c.isdigit()])
+                                if not ec_digits or len(ec_digits) != len(clean_ec_phone) or not (7 <= len(ec_digits) <= 15):
+                                    st.error("Please enter a valid numeric phone number containing between 7 and 15 digits.")
+                                    st.stop()
+
+                                new_c_notes = f"RecordType: Contact || ContactName: {ec_name} || Phone: {ec_phone} || Notes: {ec_notes}".strip(" ||")
+                                update_row("photography", co_id, {"notes": new_c_notes})
+                                st.success("Contact details updated successfully!")
+                                st.rerun()
+                        if col_cd.form_submit_button("🗑️ Delete Contact"):
+                            if is_configured():
+                                delete_row("photography", co_id)
+                                st.success("Contact removed!")
+                                st.rerun()
+        else:
+            st.info("No helpline contacts added yet. Use the form above to log emergency numbers.")
+
+    with tab_mem:
+        st.markdown("### 🌐 Shared Media & Album Links")
+        st.markdown("Drop your Google Drive, Google Photos, or shared cloud folder links here after ceremonies so family and guests can easily upload or access photos and videos.")
+        
+        with st.form("album_form"):
+            ac_cols = st.columns(2)
+            album_title = ac_cols[0].text_input("Album / Ceremony Name", placeholder="e.g., Haldi Ceremony - Mobile Uploads")
+            album_type = ac_cols[1].selectbox("Platform", ["Google Photos", "Google Drive", "OneDrive / Dropbox", "Other Link"])
+            
+            link_cols = st.columns(2)
+            album_url = link_cols[0].text_input("Shared Link URL", placeholder="https://photos.app.goo.gl/...")
+            shared_by = link_cols[1].text_input("Shared By / Family Member", placeholder="e.g., Rahul Mama")
+            
+            album_notes = st.text_input("Description / Instructions", placeholder="e.g., Please upload your phone pictures here after the event!")
+            
+            if st.form_submit_button("➕ Add Shared Album Link"):
+                if is_configured() and album_title and album_url:
+                    current_side_val = st.session_state.get("selected_side", "bride")
+                    
+                    combined_album_notes = f"RecordType: Album || AlbumTitle: {album_title} || Type: {album_type} || URL: {album_url} || Author: {shared_by} || Notes: {album_notes}".strip(" ||")
+                    
+                    insert_row("photography", {
+                        "wedding_id": st.session_state.wedding_id,
+                        "side": current_side_val if current_side_val != "both" else "common",
+                        "notes": combined_album_notes
+                    })
+                    st.success("Shared album link added successfully!")
+                    st.rerun()
+                    
+        st.markdown("---")
+        st.markdown("### 📂 Active Family Album Links")
+        
+        all_records = filter_by_side(list_rows("photography", st.session_state.wedding_id, limit=500))
+        albums = [r for r in all_records if "RecordType: Album" in (r.get('notes') or '') or ("AlbumTitle:" in (r.get('notes') or '') and "HotelName:" not in (r.get('notes') or '') and "TravelInfo:" not in (r.get('notes') or '') and "ContactName:" not in (r.get('notes') or ''))]
+        
+        if albums:
+            for alb in albums:
+                alb_id = alb.get('id')
+                raw_alb_notes = alb.get('notes') or ''
+                
+                a_title = "Shared Album"
+                a_type = "Google Photos"
+                a_url = ""
+                a_author = "Family"
+                a_notes = ""
+                
+                for part in raw_alb_notes.split("||"):
+                    ps = part.strip()
+                    if ps.startswith("AlbumTitle:"):
+                        a_title = ps.replace("AlbumTitle:", "").strip()
+                    elif ps.startswith("Type:"):
+                        a_type = ps.replace("Type:", "").strip()
+                    elif ps.startswith("URL:"):
+                        a_url = ps.replace("URL:", "").strip()
+                    elif ps.startswith("Author:"):
+                        a_author = ps.replace("Author:", "").strip()
+                    elif ps.startswith("Notes:"):
+                        a_notes = ps.replace("Notes:", "").strip()
+
+                with st.expander(f"📁 {a_title} ({a_type}) — Shared by: {a_author or 'Family'}", expanded=False):
+                    if a_url:
+                        st.markdown(f"🔗 **[Click here to open album / upload photos]({a_url})**")
+                    if a_notes:
+                        st.markdown(f"📝 **Notes:** {a_notes}")
+                        
+                    st.markdown("---")
+                    st.markdown("###### ✏️ Edit Album Link")
+                    with st.form(key=f"edit_album_form_{alb_id}"):
+                        e_title = st.text_input("Album Name", value=a_title, key=f"e_title_{alb_id}")
+                        e_type = st.selectbox("Platform", ["Google Photos", "Google Drive", "OneDrive / Dropbox", "Other Link"], index=["Google Photos", "Google Drive", "OneDrive / Dropbox", "Other Link"].index(a_type) if a_type in ["Google Photos", "Google Drive", "OneDrive / Dropbox", "Other Link"] else 0, key=f"e_type_{alb_id}")
+                        e_url = st.text_input("Link URL", value=a_url, key=f"e_url_{alb_id}")
+                        e_author = st.text_input("Shared By", value=a_author, key=f"e_author_{alb_id}")
+                        e_notes = st.text_input("Notes", value=a_notes, key=f"e_notes_{alb_id}")
+                        
+                        col_s, col_d = st.columns(2)
+                        if col_s.form_submit_button("💾 Update Album"):
+                            if is_configured() and e_title:
+                                new_alb_notes = f"RecordType: Album || AlbumTitle: {e_title} || Type: {e_type} || URL: {e_url} || Author: {e_author} || Notes: {e_notes}".strip(" ||")
+                                update_row("photography", alb_id, {"notes": new_alb_notes})
+                                st.success("Album link updated successfully!")
+                                st.rerun()
+                        if col_d.form_submit_button("🗑️ Delete Album"):
+                            if is_configured():
+                                delete_row("photography", alb_id)
+                                st.success("Album link removed!")
+                                st.rerun()
+        else:
+            st.info("No shared albums added yet. Use the form above to add Google Drive or Google Photos links.")
+
+# # ---------- Settings ----------
+# elif page == "⚙️ Settings":
+#     st.title("⚙️ Settings")
+#     st.subheader("💒 Profile Mode Active")
+#     st.write(f"Currently viewing: **{selected_profile}**")
+#     st.subheader("📥 Excel Import / 📤 Excel Export")
+#     st.info("The project includes a safe Excel import/export service. First configure Supabase and run the schema. Then use the importer script to map your actual bride/groom workbook sheets into the corresponding tables.")
+#     st.code("python tools/import_excel.py --groom path/to/groom.xlsx --bride path/to/bride.xlsx", language="bash")
+#     st.code("python tools/export_excel.py --output wedding_backup.xlsx", language="bash")
+#     st.subheader("Wedding Settings")
+#     st.write(f"Wedding date: **{wd.strftime('%d %B %Y')}**")
+#     st.write("Wedding ID:", st.session_state.wedding_id)
