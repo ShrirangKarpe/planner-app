@@ -1,0 +1,1 @@
+Private project starter for the user's wedding planning application.
