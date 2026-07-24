@@ -1,7 +1,14 @@
 from datetime import date
 from services.supabase_client import get_client
 
+WEDDING_DATE = date(2027, 2, 15)
+WEDDING_NAME = "Our Maharashtrian Wedding"
 
+def wedding_date():
+    return WEDDING_DATE
+
+def wedding_name():
+    return WEDDING_NAME
 
 def list_rows(table, wedding_id, limit=500):
     client = get_client()
@@ -20,4 +27,3 @@ def update_row(table, row_id, data):
 
 def delete_row(table, row_id):
     return get_client().table(table).delete().eq("id", row_id).execute()
-
