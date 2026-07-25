@@ -705,11 +705,10 @@ elif page == "📅 Plan":
 elif page == "👥 People":
     st.title("👥 People, Guest List & Room Manager")
     
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
         "📊 Guest Directory", 
         "🏨 Room Allocations", 
         "⚡ Quick Add",
-        "📋 Paste WhatsApp List",
         "🎙️ Step-by-Step Voice Assistant",
         "📁 Excel / CSV Upload"
     ])
@@ -733,33 +732,71 @@ elif page == "👥 People":
 
     df_guests["name"] = df_guests["name"].astype(str)
 
-    # --- TAB 1: Guest Directory & Deletion (scoped to your side) ---
+    # --- TAB 1: Guest Directory & Insights ---
     with tab1:
-        st.markdown("### 📊 Guest Directory")
-        st.caption(f"Review, search, and manage your {selected_profile}-side guest roster.")
+        st.markdown("### 📊 Guest Directory & Insights")
+        st.caption(f"Analyze guest demographics, review event participation, and manage your {selected_profile}-side roster.")
         
         if not df_guests.empty:
-            fc1, fc2 = st.columns(2)
+            # Ensure safe fallbacks for schema columns
+            if "event_type" not in df_guests.columns:
+                df_guests["event_type"] = "Shaadi + Reception"
+            if "pax" not in df_guests.columns:
+                df_guests["pax"] = 1
+
+            # --- INSIGHT METRICS & SUMMARY CARDS ---
+            total_rows = len(df_guests)
+            total_headcount = int(df_guests["pax"].sum()) if "pax" in df_guests.columns else total_rows
+            unique_cities = df_guests["city"].replace("", pd.NA).dropna().nunique()
+            with_phones = df_guests["phone"].replace("", pd.NA).dropna().count()
+            phone_completion_pct = int((with_phones / total_rows) * 100) if total_rows > 0 else 0
+
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("👥 Total Headcount", total_headcount, delta=f"{total_rows} entries ({selected_profile.capitalize()})")
+            m2.metric("🏙️ Unique Cities", unique_cities, delta="Regions Covered" if unique_cities > 0 else None)
+            m3.metric("📱 Contact Coverage", f"{phone_completion_pct}%", delta=f"{with_phones}/{total_rows} w/ Phone")
+            m4.metric("🎉 Total Entries", total_rows)
+
+            st.markdown("---")
+
+            # --- VISUAL BREAKDOWN CHARTS ---
+            with st.expander("📈 View Geographic Distribution & Event Breakdown", expanded=False):
+                col_chart1, col_chart2 = st.columns(2)
+                with col_chart1:
+                    st.markdown("#### 🏙️ Top Cities / Regions")
+                    city_counts = df_guests["city"].replace("", "Not Specified").value_counts().head(5)
+                    st.bar_chart(city_counts)
+                with col_chart2:
+                    st.markdown("#### 🎉 Event Attendance Breakdown")
+                    event_counts = df_guests["event_type"].value_counts()
+                    st.bar_chart(event_counts)
+
+            st.markdown("---")
+
+            # --- SEARCH & FILTER CONTROLS ---
+            fc1, fc2, fc3 = st.columns(3)
             with fc1:
-                search_query = st.text_input("🔍 Search Guest Name", placeholder="Type name...")
+                search_query = st.text_input("🔍 Search Guest Name", placeholder="Type name...", key="directory_search")
             with fc2:
-                city_filter = st.selectbox("🏙️ Filter City", ["All"] + sorted([str(c) for c in df_guests["city"].dropna().unique() if str(c).strip()]))
+                city_filter = st.selectbox("🏙️ Filter City", ["All"] + sorted([str(c) for c in df_guests["city"].dropna().unique() if str(c).strip()]), key="directory_city_filter")
+            with fc3:
+                event_filter = st.selectbox("🎉 Filter Event", ["All", "Shaadi", "Reception", "Shaadi + Reception"], key="directory_event_filter")
             
             grid_df = df_guests.copy()
             if search_query:
                 grid_df = grid_df[grid_df["name"].str.contains(search_query, case=False, na=False)]
             if city_filter != "All":
                 grid_df = grid_df[grid_df["city"].astype(str).str.lower() == city_filter.lower()]
+            if event_filter != "All":
+                grid_df = grid_df[grid_df["event_type"] == event_filter]
             
-            st.metric("👥 Total Guests Added", len(grid_df))
+            st.caption(f"Showing **{len(grid_df)}** of **{total_rows}** matching records.")
             
-            st.markdown("---")
-            
-            display_cols = ["name", "side", "city", "phone"]
+            display_cols = ["name", "side", "city", "phone", "event_type", "pax"]
             valid_display_cols = [c for c in display_cols if c in grid_df.columns]
             
             if not grid_df.empty:
-                select_all_toggle = st.checkbox("☑️ Select All Filtered Guests")
+                select_all_toggle = st.checkbox("☑️ Select All Filtered Guests", key="select_all_filtered_guests")
                 
                 grid_df_selectable = grid_df.copy()
                 grid_df_selectable.insert(0, "Select", select_all_toggle)
@@ -774,6 +811,7 @@ elif page == "👥 People":
                 selected_rows_to_delete = edited_df[edited_df["Select"] == True]
                 
                 if len(selected_rows_to_delete) > 0:
+                    st.warning(f"⚠️ **{len(selected_rows_to_delete)} guest(s) selected for deletion.**")
                     if st.button("🗑️ Delete Selected Guests", type="primary"):
                         if is_configured():
                             with st.spinner("⏳ Deleting selected guests... Please wait."):
@@ -785,9 +823,36 @@ elif page == "👥 People":
                                             delete_row("guests", target_row["id"])
                             st.success("Successfully deleted selected guest(s)!")
                             st.rerun()
+
+                # --- QUICK WHATSAPP OUTREACH SECTION ---
+                st.markdown("---")
+                with st.expander("💬 Instant WhatsApp Outreach (Filtered List)", expanded=False):
+                    st.caption("Click any link below to open a pre-filled invitation chat on WhatsApp.")
+                    
+                    import urllib.parse
+                    def make_wa_link(phone, name, event):
+                        if pd.notna(phone) and str(phone).strip():
+                            clean_phone = "".join(filter(str.isdigit, str(phone)))
+                            msg = f"Hi {name}, we would love for you and your family to join us for our {event} celebrations! Please let us know your availability."
+                            encoded_msg = urllib.parse.quote(msg)
+                            return f"https://wa.me/{clean_phone}?text={encoded_msg}"
+                        return None
+
+                    for _, row in grid_df.iterrows():
+                        if pd.notna(row.get("phone")) and str(row["phone"]).strip():
+                            wa_url = make_wa_link(row["phone"], row["name"], row.get("event_type", "wedding"))
+                            w_cols = st.columns([3, 2, 2, 2])
+                            w_cols[0].write(f"**{row['name']}**")
+                            w_cols[1].write(f"📞 {row['phone']}")
+                            w_cols[2].write(f"🎉 {row['event_type']}")
+                            if wa_url:
+                                w_cols[3].markdown(f"[💬 Chat]({wa_url})", unsafe_allow_html=True)
+                            else:
+                                w_cols[3].write("No phone")
+            else:
+                st.info("No guests match your current filters.")
         else:
             st.warning("⚠️ No guest records found in the database. Use Quick Add or Excel Upload to start!")
-
     # --- TAB 2: Room Allocations ---
     with tab2:
         st.markdown("### 🏨 Room Allocations & Stay Manager")
@@ -803,10 +868,13 @@ elif page == "👥 People":
 
         with st.form("continuous_guest_form", clear_on_submit=True):
             g_col1, g_col2 = st.columns(2)
-            quick_name = g_col1.text_input("Guest Name / Family Name *", placeholder="e.g. Ramesh Sharma")
+            quick_name = g_col1.text_input("Guest Name / Family Name *", placeholder="e.g. Ramesh Sharma & Family")
             quick_city = g_col2.text_input("City (Optional)", placeholder="e.g. Mumbai")
 
-            quick_phone = st.text_input("Phone (Optional)", placeholder="9876543210")
+            q_col3, q_col4, q_col5 = st.columns(3)
+            quick_phone = q_col3.text_input("Phone (Optional)", placeholder="9876543210")
+            quick_event = q_col4.selectbox("Event Attendance *", ["Shaadi + Reception", "Shaadi", "Reception"])
+            quick_pax = q_col5.number_input("No. of People (Pax) *", min_value=1, max_value=50, value=1, step=1)
 
             add_another = st.form_submit_button(f"➕ Save {selected_profile} Guest", type="primary", use_container_width=True)
 
@@ -818,12 +886,14 @@ elif page == "👥 People":
                         "name": cleaned_name,
                         "side": st.session_state.selected_side,
                         "city": quick_city.strip(),
-                        "phone": quick_phone.strip()
+                        "phone": quick_phone.strip(),
+                        "event_type": quick_event,
+                        "pax": int(quick_pax)
                     }
                     try:
                         with st.spinner("⏳ Saving guest to database..."):
                             insert_row("guests", payload)
-                        st.session_state.last_added_guest = cleaned_name
+                        st.session_state.last_added_guest = f"{cleaned_name} ({quick_event} - {quick_pax} pax)"
                         st.rerun()
                     except Exception as err:
                         st.error(f"Database error: {err}")
@@ -833,55 +903,22 @@ elif page == "👥 People":
         if st.session_state.last_added_guest:
             st.success(f"✅ Successfully added {selected_profile} guest: **{st.session_state.last_added_guest}**!")
 
-    # --- TAB 4: Paste WhatsApp List ---
+    # --- TAB 4: Step-by-Step Voice Assistant (your logged-in side) ---
     with tab4:
-        st.markdown("### 📋 Paste WhatsApp Names Line-by-Line")
-        st.info(f"💡 Names pasted here are imported to the **{selected_profile}** side (one name per line).")
-
-        wa_side = st.session_state.selected_side
-        raw_whatsapp_text = st.text_area(
-            "Paste names here:", 
-            height=200, 
-            placeholder="Ramesh Sharma\nSunita Gupta\nVikram Singh"
-        )
-        
-        if st.button("🚀 Import Pasted Lines Instantly", type="primary", use_container_width=True):
-            if is_configured() and raw_whatsapp_text.strip():
-                lines = raw_whatsapp_text.strip().split("\n")
-                success_count = 0
-                with st.spinner(f"⏳ Importing {len(lines)} lines as '{wa_side}'... Please wait."):
-                    for line in lines:
-                        clean_line = line.strip()
-                        if clean_line:
-                            payload = {
-                                "wedding_id": st.session_state.wedding_id,
-                                "name": clean_line,
-                                "side": wa_side,
-                                "city": "",
-                                "phone": ""
-                            }
-                            try:
-                                insert_row("guests", payload)
-                                success_count += 1
-                            except Exception:
-                                pass
-                st.success(f"🎉 Successfully imported {success_count} {wa_side} guests!")
-                st.rerun()
-            else:
-                st.warning("Please paste or type at least one name.")
-
-    # --- TAB 5: Step-by-Step Voice Assistant (your logged-in side) ---
-    with tab5:
         st.markdown(f"### 🎙️ Step-by-Step Voice Assistant ({selected_profile} Side)")
-        st.info("🎤 **Tap your keyboard microphone** for each box below, speak normally, and click save!")
+        st.info("🎤 **Tap your keyboard microphone** for each box below, specify event details, and click save!")
 
         if "voice_success_msg" not in st.session_state:
             st.session_state.voice_success_msg = ""
 
         with st.form("step_voice_form", clear_on_submit=True):
-            v_name = st.text_input("1️⃣ What is the Guest's Name?", placeholder="Tap mic on keyboard and say name...")
+            v_name = st.text_input("1️⃣ What is the Guest's Name / Family Name?", placeholder="Tap mic on keyboard and say name...")
             v_city = st.text_input("2️⃣ Which City are they from?", placeholder="Tap mic and say city...")
             v_phone = st.text_input("3️⃣ What is their Phone Number?", placeholder="Tap mic and say phone number...")
+            
+            v_col1, v_col2 = st.columns(2)
+            v_event = v_col1.selectbox("4️⃣ Event Attendance *", ["Shaadi + Reception", "Shaadi", "Reception"], key="voice_event_type")
+            v_pax = v_col2.number_input("5️⃣ Number of People (Pax) *", min_value=1, max_value=50, value=1, step=1, key="voice_pax")
             
             save_spoken_guest = st.form_submit_button(f"💾 Save {selected_profile} Guest", type="primary", use_container_width=True)
 
@@ -893,12 +930,14 @@ elif page == "👥 People":
                         "name": cleaned_name,
                         "side": st.session_state.selected_side,
                         "city": v_city.strip().title(),
-                        "phone": v_phone.strip()
+                        "phone": v_phone.strip(),
+                        "event_type": v_event,
+                        "pax": int(v_pax)
                     }
                     try:
                         with st.spinner("⏳ Saving voice entry..."):
                             insert_row("guests", payload)
-                        st.session_state.voice_success_msg = f"Successfully added {selected_profile} guest **{cleaned_name}**!"
+                        st.session_state.voice_success_msg = f"Successfully added {selected_profile} guest **{cleaned_name}** ({v_event}, {v_pax} pax)!"
                         st.rerun()
                     except Exception as err:
                         st.error(f"Error saving: {err}")
@@ -909,8 +948,8 @@ elif page == "👥 People":
             st.success(f"🎉 {st.session_state.voice_success_msg}")
             st.session_state.voice_success_msg = ""
 
-    # --- TAB 6: Excel / CSV Upload ---
-    with tab6:
+    # --- TAB 5: Excel / CSV Upload ---
+    with tab5:
         st.markdown("### 📁 Excel / CSV File Upload")
         st.caption("Upload your spreadsheet containing columns like name, side, city, and phone.")
         
