@@ -824,31 +824,47 @@ elif page == "👥 People":
                             st.success("Successfully deleted selected guest(s)!")
                             st.rerun()
 
-                # --- QUICK WHATSAPP OUTREACH SECTION ---
+                # --- CUSTOM WHATSAPP MESSAGE & BROADCAST CENTER ---
                 st.markdown("---")
-                with st.expander("💬 Instant WhatsApp Outreach (Filtered List)", expanded=False):
-                    st.caption("Click any link below to open a pre-filled invitation chat on WhatsApp.")
-                    
-                    import urllib.parse
-                    def make_wa_link(phone, name, event):
-                        if pd.notna(phone) and str(phone).strip():
-                            clean_phone = "".join(filter(str.isdigit, str(phone)))
-                            msg = f"Hi {name}, we would love for you and your family to join us for our {event} celebrations! Please let us know your availability."
-                            encoded_msg = urllib.parse.quote(msg)
-                            return f"https://wa.me/{clean_phone}?text={encoded_msg}"
-                        return None
+                st.markdown("### 💌 Custom WhatsApp Message & Broadcast Center")
+                st.caption("Customize your invite text below. Use variables like `{name}` and `{event}`. Click individual chat links to dispatch quickly down your filtered list.")
 
+                # Default custom message template
+                default_template = "Hi {name}, we cordially invite you and your family to join us for our {event} celebrations! Looking forward to celebrating together."
+                
+                custom_msg_template = st.text_area(
+                    "✏️ Edit Broadcast Message Template",
+                    value=default_template,
+                    height=100,
+                    help="Use {name} for the guest's name and {event} for their assigned event type."
+                )
+
+                with st.expander(f"🚀 View Broadcast Queue ({len(grid_df)} Filtered Guests)", expanded=True):
+                    import urllib.parse
+                    
+                    valid_broadcast_count = 0
                     for _, row in grid_df.iterrows():
-                        if pd.notna(row.get("phone")) and str(row["phone"]).strip():
-                            wa_url = make_wa_link(row["phone"], row["name"], row.get("event_type", "wedding"))
-                            w_cols = st.columns([3, 2, 2, 2])
-                            w_cols[0].write(f"**{row['name']}**")
-                            w_cols[1].write(f"📞 {row['phone']}")
-                            w_cols[2].write(f"🎉 {row['event_type']}")
-                            if wa_url:
-                                w_cols[3].markdown(f"[💬 Chat]({wa_url})", unsafe_allow_html=True)
-                            else:
-                                w_cols[3].write("No phone")
+                        phone_val = row.get("phone", "")
+                        if pd.notna(phone_val) and str(phone_val).strip():
+                            valid_broadcast_count += 1
+                            clean_phone = "".join(filter(str.isdigit, str(phone_val)))
+                            
+                            # Format template dynamically per guest
+                            formatted_msg = custom_msg_template.format(
+                                name=row["name"],
+                                event=row.get("event_type", "wedding")
+                            )
+                            encoded_msg = urllib.parse.quote(formatted_msg)
+                            wa_url = f"https://wa.me/{clean_phone}?text={encoded_msg}"
+                            
+                            b_cols = st.columns([3, 2, 2, 2])
+                            b_cols[0].write(f"**{row['name']}**")
+                            b_cols[1].write(f"📞 {phone_val}")
+                            b_cols[2].write(f"🎉 {row['event_type']}")
+                            b_cols[3].markdown(f"[💬 Send WhatsApp]({wa_url})", unsafe_allow_html=True)
+                    
+                    if valid_broadcast_count == 0:
+                        st.info("None of the filtered guests have valid phone numbers entered. Add phone numbers via Quick Edit or Quick Add to enable broadcasting.")
             else:
                 st.info("No guests match your current filters.")
         else:
