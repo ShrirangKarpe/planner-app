@@ -1,8 +1,17 @@
 import streamlit as st
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import pandas as pd
 from services.supabase_client import get_client, is_configured
+from services.helpers import (
+    parse_date, whatsapp_number, render_template, task_bucket, sort_tasks_by_due,
+    is_done, starter_tasks, first_value, find_room_conflicts, schedule_share_text,
+    tables_to_excel_bytes, to_int, vendor_balances, budget_health, tasks_by_owner,
+    owner_task_text, daily_digest_text, vendor_contact_rows, contact_sheet_text,
+)
+import html as _html
+import hmac
 import re
+import urllib.parse
 
 # Helper function for phone number validation
 def validate_phone_number(phone_str):
@@ -165,20 +174,127 @@ st.set_page_config(
 # ---------- Theme ----------
 st.markdown("""
 <style>
-:root { --ivory:#fbf7f0; --maroon:#7b263a; --saffron:#d9822b; --green:#4d6b57; --gold:#b28a3b; }
+:root {
+    --ivory:#fbf7f0; --maroon:#7b263a; --maroon-dark:#5a1b2b; --saffron:#d9822b;
+    --green:#4d6b57; --gold:#b28a3b; --gold-soft:#f3d9a4; --line:#eadfce; --ink:#3b2f2f; --muted:#6b625a;
+}
 .stApp { background: var(--ivory); }
-[data-testid="stSidebar"] { background: #f4eadc; }
+.block-container { padding-top: 4.2rem; padding-bottom: 4rem; max-width: 1180px; }
+
+/* Headings: warm serif for a wedding-invitation feel */
+h1, h2, h3, .hero h1, .page-head h1, .brand-title {
+    font-family: Georgia, 'Times New Roman', serif !important; letter-spacing: -.01em; color: var(--maroon);
+}
+h2 { font-size: 1.55rem !important; }
+h3 { font-size: 1.25rem !important; }
+hr { border: 0 !important; height: 1px !important; margin: 1.6rem 0 !important;
+     background: linear-gradient(90deg, transparent, var(--gold), transparent) !important; opacity: .55; }
+
+/* Hide Streamlit chrome that isn't useful for family members */
+[data-testid="stAppDeployButton"], .stDeployButton, footer { display: none !important; }
+
+/* Sidebar */
+[data-testid="stSidebar"] { background: linear-gradient(180deg,#f7eddf,#f1e3cf); border-right: 1px solid var(--line); }
+[data-testid="stSidebarUserContent"] { padding-top: .6rem; }
+.brand { display:flex; align-items:center; gap:.7rem; padding:.2rem .2rem .9rem; }
+.brand-ring { font-size:1.9rem; line-height:1; }
+.brand-title { font-size:1.2rem; font-weight:700; line-height:1.15; }
+.brand-sub { font-size:.8rem; color: var(--muted); margin-top:.1rem; }
+.who { display:flex; align-items:center; gap:.6rem; padding:.7rem .85rem; border-radius:14px;
+       background:#fff; border:1px solid var(--line); margin:.3rem 0 .6rem; }
+.who .dot { width:.6rem; height:.6rem; border-radius:50%; background: var(--green); flex:none; }
+.who.public .dot { background: var(--saffron); }
+.who b { color: var(--ink); font-size:.95rem; }
+.who small { display:block; color: var(--muted); font-size:.75rem; line-height:1.25; }
+[data-testid="stSidebar"] [role="radiogroup"] { gap:.2rem; }
+[data-testid="stSidebar"] [role="radiogroup"] label { width:100%; padding:.5rem .8rem; border-radius:12px; cursor:pointer;
+    transition: background .15s ease; }
+[data-testid="stSidebar"] [role="radiogroup"] label:not([data-selected="true"]):hover { background: rgba(123,38,58,.08); }
+[data-testid="stSidebar"] [role="radiogroup"] label > div:first-child,
+[data-testid="stSidebar"] [data-testid="stRadioOption"] > div > div > div:first-child { display:none; }
+[data-testid="stSidebar"] [role="radiogroup"] label p { font-size:.98rem; font-weight:500; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] { background: var(--maroon); box-shadow: 0 4px 12px rgba(123,38,58,.25); }
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] p { color:#fff !important; font-weight:600; }
+
+/* Hero banner (Home + login) */
 .hero {
-    padding: 1.4rem 1.6rem; border-radius: 24px;
-    background: linear-gradient(135deg,#fffaf2,#f4e4d0);
-    border: 1px solid #ead7bf; margin-bottom: 1rem;
+    position:relative; overflow:hidden; display:flex; align-items:center; justify-content:space-between; gap:1.5rem;
+    padding: 1.6rem 1.8rem; border-radius: 22px; margin-bottom: 1.2rem; color:#fdf3e3;
+    background:
+        radial-gradient(circle at 92% 12%, rgba(243,217,164,.28), transparent 38%),
+        linear-gradient(135deg, var(--maroon) 0%, var(--maroon-dark) 100%);
+    border: 1px solid var(--gold); box-shadow: 0 10px 28px rgba(90,27,43,.22);
 }
-.hero h1 { color: var(--maroon); margin-bottom: .2rem; }
-.card {
-    padding: 1rem; border-radius: 18px; background: white;
-    border: 1px solid #eadfce; box-shadow: 0 4px 18px rgba(70,40,20,.05);
+.hero::before { content:""; position:absolute; inset:0 0 auto 0; height:5px;
+    background: repeating-linear-gradient(90deg, var(--gold) 0 14px, var(--saffron) 14px 28px); }
+.hero h1 { color:#fff !important; font-size:2rem; margin:.15rem 0 .35rem; line-height:1.15; padding:0; }
+.hero .eyebrow { display:inline-block; font-size:.75rem; letter-spacing:.08em; text-transform:uppercase;
+    padding:.18rem .65rem; border-radius:999px; background:rgba(255,255,255,.14); border:1px solid rgba(243,217,164,.5); }
+.hero .hero-date { font-size:1.05rem; color: var(--gold-soft); font-weight:600; }
+.hero .small { color:#f2dfc6; font-size:.92rem; margin-top:.35rem; }
+.countdown { text-align:center; min-width:150px; padding:.9rem 1.1rem; border-radius:18px;
+    background:rgba(255,255,255,.1); border:1px solid rgba(243,217,164,.55); }
+.countdown .num { font-family: Georgia, serif; font-size:3.4rem; font-weight:700; line-height:1; color: var(--gold-soft); }
+.countdown .lbl { font-size:.8rem; letter-spacing:.1em; text-transform:uppercase; margin-top:.25rem; }
+.countdown .weeks { font-size:.78rem; color:#f2dfc6; margin-top:.15rem; }
+
+/* Page header */
+.page-head { display:flex; align-items:flex-end; justify-content:space-between; gap:1rem; flex-wrap:wrap;
+    padding-bottom:.9rem; margin-bottom:1rem; border-bottom:2px solid var(--gold); position:relative; }
+.page-head h1 { font-size:1.9rem; margin:0; padding:0; line-height:1.15; }
+.page-head p { margin:.25rem 0 0; color: var(--muted); font-size:.95rem; }
+.pill { display:inline-block; padding:.22rem .8rem; border-radius:999px; font-size:.78rem; font-weight:600;
+    color: var(--maroon); background:#f6e7e9; border:1px solid #e6c6cc; white-space:nowrap; }
+.section-label { font-size:.78rem; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color: var(--gold); margin:1.1rem 0 .4rem; }
+
+/* Metric cards */
+[data-testid="stMetric"] { background:#fff; border:1px solid var(--line); border-top:3px solid var(--gold);
+    border-radius:14px; padding:.8rem 1rem .7rem; box-shadow:0 3px 12px rgba(70,40,20,.05); min-height:7.2rem;
+    container-type:inline-size; }
+[data-testid="stMetricLabel"] p { font-size:.82rem; color: var(--muted); font-weight:600; }
+[data-testid="stMetricLabel"], [data-testid="stMetricLabel"] * { overflow:visible !important; text-overflow:clip !important; white-space:normal !important; }
+[data-testid="stMetricValue"] { font-family: Georgia, serif; color: var(--maroon); }
+/* Value text shrinks with its card (cqw) so long rupee amounts never get cut or wrapped */
+[data-testid="stMetricValue"] p { font-size:1.3rem; font-size:clamp(1rem, 14cqw, 1.7rem); font-weight:700; }
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] * { overflow:visible !important; text-overflow:clip !important; white-space:nowrap !important; }
+
+/* Cards, forms, expanders, alerts, tables */
+.card { padding:1rem; border-radius:18px; background:#fff; border:1px solid var(--line); box-shadow:0 4px 18px rgba(70,40,20,.05); }
+.small { color: var(--muted); font-size:.9rem; }
+[data-testid="stForm"] { background:#fff; border:1px solid var(--line); border-radius:16px; padding:1.1rem 1.2rem; box-shadow:0 3px 12px rgba(70,40,20,.04); }
+[data-testid="stExpander"] { background:#fff; border:1px solid var(--line) !important; border-radius:14px; overflow:hidden; }
+[data-testid="stExpander"] summary { font-weight:600; }
+[data-testid="stAlert"] { border-radius:14px; }
+[data-testid="stDataFrame"], [data-testid="stDataEditor"] { border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+[data-testid="stProgress"] [role="progressbar"] > div { background: linear-gradient(90deg, var(--saffron), var(--maroon)); }
+
+/* Tabs (div[role=tab] on current Streamlit, button[role=tab] on older releases) */
+[role="tablist"] { gap:.4rem !important; border-bottom:1px solid var(--line); }
+[role="tab"] { padding:.6rem 1rem !important; border-radius:10px 10px 0 0; }
+[role="tab"] p { font-weight:600; font-size:.95rem; }
+[role="tab"][aria-selected="true"] { background: rgba(123,38,58,.07); }
+[role="tab"][aria-selected="true"] p { color: var(--maroon); }
+
+/* Buttons & inputs */
+.stButton > button, .stDownloadButton > button, [data-testid="stFormSubmitButton"] > button,
+[data-testid="stLinkButton"] a { border-radius:10px; font-weight:600; transition: transform .1s ease, box-shadow .15s ease; }
+.stButton > button:hover, .stDownloadButton > button:hover, [data-testid="stFormSubmitButton"] > button:hover,
+[data-testid="stLinkButton"] a:hover { transform: translateY(-1px); box-shadow:0 4px 12px rgba(123,38,58,.18); }
+
+/* Phones */
+@media (max-width: 640px) {
+    .block-container { padding: 3.6rem .85rem 3rem; }
+    .hero { flex-direction:column; align-items:flex-start; padding:1.3rem 1.1rem; gap:1rem; }
+    .hero h1 { font-size:1.55rem; }
+    .countdown { width:100%; display:flex; align-items:baseline; justify-content:center; gap:.6rem; padding:.7rem; }
+    .countdown .num { font-size:2.4rem; }
+    .countdown .weeks { display:none; }
+    .page-head h1 { font-size:1.5rem; }
+    [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > [data-testid="stElementContainer"] [data-testid="stMetric"]) { flex-wrap:wrap; gap:.6rem; }
+    [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > [data-testid="stElementContainer"] [data-testid="stMetric"]) > [data-testid="stColumn"] { min-width:calc(50% - .4rem) !important; flex:1 1 calc(50% - .4rem) !important; }
+    [data-testid="stMetricValue"] p { font-size:1.35rem; font-size:clamp(1rem, 14cqw, 1.5rem); }
+    [data-testid="stMetric"] { padding:.6rem .75rem; min-height:6rem; }
 }
-.small { color:#6b625a; font-size:.9rem; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -187,11 +303,50 @@ if "wedding_id" not in st.session_state:
     st.session_state.wedding_id = "default-wedding"
 
 wd = wedding_date()
-days_left = max((wd - date.today()).days, 0)
+raw_days_left = (wd - date.today()).days
+days_left = max(raw_days_left, 0)
 name = wedding_name()
 
-st.sidebar.title("💍 Wedding Planner")
-st.sidebar.caption(f"{wd.strftime('%d %B %Y')} • {days_left} days to go")
+if raw_days_left > 1:
+    countdown_text = f"{raw_days_left} days to go"
+elif raw_days_left == 1:
+    countdown_text = "1 day to go"
+elif raw_days_left == 0:
+    countdown_text = "Today is the day! 🎉"
+else:
+    countdown_text = "Congratulations! 🎉"
+
+
+def hero_html(eyebrow, title, subtitle=""):
+    """Maroon banner with the live countdown, shared by the login screen and Home."""
+    if raw_days_left > 0:
+        weeks, rem = divmod(raw_days_left, 7)
+        num, lbl = str(raw_days_left), "day to go" if raw_days_left == 1 else "days to go"
+        extra = f"{weeks} wk {rem} d" if weeks else ""
+    else:
+        num, lbl, extra = ("🎉", "Today!", "") if raw_days_left == 0 else ("🎊", "Married!", "")
+    return f"""
+    <div class="hero">
+      <div>
+        <span class="eyebrow">{_html.escape(eyebrow)}</span>
+        <h1>{_html.escape(title)}</h1>
+        <div class="hero-date">📅 {wd.strftime('%A, %d %B %Y')}</div>
+        <div class="small">{_html.escape(subtitle)}</div>
+      </div>
+      <div class="countdown"><div class="num">{num}</div><div class="lbl">{lbl}</div><div class="weeks">{extra}</div></div>
+    </div>
+    """
+
+
+st.sidebar.markdown(f"""
+<div class="brand">
+  <div class="brand-ring">💍</div>
+  <div><div class="brand-title">Wedding Planner</div>
+  <div class="brand-sub">{wd.strftime('%d %b %Y')} · {countdown_text}</div></div>
+</div>
+""", unsafe_allow_html=True)
+# Reserve the nav spot right under the brand; the radio is filled in once access is known.
+nav_slot = st.sidebar.container()
 
 st.sidebar.markdown("---")
 
@@ -208,38 +363,44 @@ def _access_passkeys():
         "groom": cfg.get("groom", defaults["groom"]),
     }
 
+def _using_default_passkeys():
+    return bool({"bride123", "groom123"} & set(_access_passkeys().values()))
+
 if "auth_side" not in st.session_state:
     st.session_state.auth_side = None  # None | 'bride' | 'groom' | 'public'
 
 # Gate the whole app: nothing renders until either a valid passkey is entered
 # or the visitor chooses the public (read-only info) view.
 if st.session_state.auth_side is None:
-    st.markdown(f"""
-    <div class="hero">
-      <h1>💍 {name}</h1>
-      <div class="small">Enter your family passkey for full details, or browse the public info.</div>
-    </div>
-    """, unsafe_allow_html=True)
-    st.caption("The bride's family and the groom's family each have their own passkey. "
-               "You'll only see your own side's private details (budget, guests, personal prep).")
-    with st.form("login_form"):
-        entered = st.text_input("Passkey", type="password", placeholder="Enter your passkey")
-        submitted = st.form_submit_button("Enter →")
-    if submitted:
-        matched = next((side for side, key in _access_passkeys().items()
-                        if entered and entered == key), None)
-        if matched:
-            st.session_state.auth_side = matched
-            st.rerun()
-        else:
-            st.error("Incorrect passkey. Please check with your family coordinator and try again.")
+    # No sidebar on the login screen — there's nothing to navigate to yet.
+    st.markdown("<style>[data-testid='stSidebar'], [data-testid='stSidebarCollapsedControl'], "
+                "[data-testid='stExpandSidebarButton'] { display: none !important; }</style>",
+                unsafe_allow_html=True)
+    _, login_col, _ = st.columns([1, 2.2, 1])
+    with login_col:
+        st.markdown(hero_html("Family planner", name,
+                              "Enter your family passkey for full details, or browse the public info."),
+                    unsafe_allow_html=True)
+        with st.form("login_form"):
+            entered = st.text_input("Passkey", type="password", placeholder="Enter your passkey")
+            submitted = st.form_submit_button("Enter →", type="primary")
+        st.caption("The bride's family and the groom's family each have their own passkey. "
+                   "You'll only see your own side's private details (budget, guests, personal prep).")
+        if submitted:
+            matched = next((side for side, key in _access_passkeys().items()
+                            if entered and hmac.compare_digest(entered.encode(), str(key).encode())), None)
+            if matched:
+                st.session_state.auth_side = matched
+                st.rerun()
+            else:
+                st.error("Incorrect passkey. Please check with your family coordinator and try again.")
 
-    st.markdown("---")
-    st.caption("Just here to help or attend? You can browse the shareable info (schedule, "
-               "rituals, logistics, venue & vendor contacts) without a passkey — read-only.")
-    if st.button("👀 Continue without login (view public info)"):
-        st.session_state.auth_side = "public"
-        st.rerun()
+        st.markdown("---")
+        st.caption("Just here to help or attend? You can browse the shareable info (schedule, "
+                   "rituals, logistics, venue & vendor contacts) without a passkey — read-only.")
+        if st.button("👀 Continue without login (view public info)"):
+            st.session_state.auth_side = "public"
+            st.rerun()
     st.stop()
 
 # ---- Determine access mode ----
@@ -250,9 +411,11 @@ if IS_PUBLIC:
     # Public visitors see shareable, combined info only — no side-private data, read-only.
     st.session_state.selected_side = "both"
     selected_profile = "Guest"
-    st.sidebar.subheader("👀 Public Info")
-    st.sidebar.info("You're viewing shareable info only (read-only). "
-                    "Log in with a family passkey for full details.")
+    st.sidebar.markdown("""
+    <div class="who public"><span class="dot"></span>
+      <div><b>Public view</b><small>Read-only · shareable info only. Log in with a passkey for full details.</small></div>
+    </div>
+    """, unsafe_allow_html=True)
     if st.sidebar.button("🔑 Log in with passkey"):
         st.session_state.auth_side = None
         st.rerun()
@@ -260,18 +423,34 @@ else:
     # Authenticated: lock the view to the logged-in side (no free switching).
     st.session_state.selected_side = st.session_state.auth_side
     selected_profile = st.session_state.auth_side.capitalize()
-    st.sidebar.subheader("💒 Your Side")
-    st.sidebar.success(f"{selected_profile}'s family")
-    st.sidebar.caption("You can only see your own side's details and budget.")
+    st.sidebar.markdown(f"""
+    <div class="who"><span class="dot"></span>
+      <div><b>{selected_profile}'s family</b><small>Full access · your side's details only</small></div>
+    </div>
+    """, unsafe_allow_html=True)
+    if _using_default_passkeys():
+        st.sidebar.warning("⚠️ Default passkeys are in use. Set your own under `[access]` in Secrets "
+                           "before sharing the link.")
     if st.sidebar.button("🔓 Log out"):
         st.session_state.auth_side = None
         st.rerun()
 
-st.sidebar.markdown("---")
 _PUBLIC_PAGES = ["📅 Plan", "📞 Vendors", "🪔 Rituals", "🎪 Logistics", "📋 Info, Stays & Memories"]
 _ALL_PAGES = ["🏠 Home", "📅 Plan", "👥 People", "💰 Money", "📞 Vendors",
-              "💍 Personal Prep", "🪔 Rituals", "🎪 Logistics", "📋 Info, Stays & Memories"]
-page = st.sidebar.radio("Navigate", _PUBLIC_PAGES if IS_PUBLIC else _ALL_PAGES)
+              "💍 Personal Prep", "🪔 Rituals", "🎪 Logistics", "📋 Info, Stays & Memories",
+              "⚙️ Backup & Settings"]
+page = nav_slot.radio("Navigate", _PUBLIC_PAGES if IS_PUBLIC else _ALL_PAGES, label_visibility="collapsed")
+
+
+def page_header(title, subtitle=""):
+    """Consistent page banner: title, one-line purpose, and which side's data is shown."""
+    who = "Public · read-only" if IS_PUBLIC else f"{selected_profile}'s side"
+    st.markdown(f"""
+    <div class="page-head">
+      <div><h1>{title}</h1><p>{subtitle}</p></div>
+      <span class="pill">{who}</span>
+    </div>
+    """, unsafe_allow_html=True)
 
 # ---- Read-only UI: disable all edit widgets in public mode ----
 # Patch once per session; wrappers check read_only dynamically so logging in
@@ -314,6 +493,32 @@ def safe_count(table):
     except Exception:
         return 0
 
+def safe_rows(table, limit=500):
+    """list_rows that shows a friendly error instead of crashing the page."""
+    if not is_configured():
+        return []
+    try:
+        return list_rows(table, st.session_state.wedding_id, limit=limit)
+    except Exception as err:
+        st.error(f"Could not load `{table}`: {err}")
+        return []
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _columns_available(table, columns):
+    try:
+        get_client().table(table).select(",".join(columns)).limit(1).execute()
+        return True
+    except Exception:
+        return False
+
+def has_columns(table, *columns):
+    """True if the live DB has these columns (i.e. database/schema.sql was run)."""
+    return is_configured() and _columns_available(table, tuple(columns))
+
+EVENT_OPTIONS = ["Shaadi + Reception", "Shaadi", "Reception"]
+RSVP_OPTIONS = ["Pending", "Yes", "Maybe", "No"]
+INVITE_OPTIONS = ["Not Sent", "Sent", "Card Delivered"]
+
 def filter_by_side(rows):
     """Helper to filter rows based on session profile state."""
     if not rows:
@@ -324,42 +529,59 @@ def filter_by_side(rows):
     
     filtered = []
     for r in rows:
-        r_side = str(r.get("side", "")).lower()
+        r_side = str(r.get("side") or "").strip().lower()
         if not r_side or r_side == side_mode or r_side in ["common", "shared", "both"]:
             filtered.append(r)
     return filtered
 
 # ---------- Home ----------
 if page == "🏠 Home":
-    st.markdown(f"""
-    <div class="hero">
-      <h1>💍 {name} ({selected_profile} View)</h1>
-      <div class="small">Your wedding command center, organized for both sides.</div>
-      <h2>{wd.strftime('%d %B %Y')} • ⏳ {days_left} days to go</h2>
-    </div>
-    """, unsafe_allow_html=True)
+    st.markdown(hero_html(f"{selected_profile}'s view" if not IS_PUBLIC else "Guest view", name,
+                          "Your wedding command centre — everything in one place."),
+                unsafe_allow_html=True)
 
     # 1. High-Level Metrics Overview
-    c1, c2, c3, c4 = st.columns(4)
-    tasks_list = list_rows("tasks", st.session_state.wedding_id, limit=200)
-    filtered_tasks = filter_by_side(tasks_list)
-    completed_tasks = sum(1 for t in filtered_tasks if t.get("status") == "Done")
-    total_tasks = len(filtered_tasks)
-    
-    guests_list = list_rows("guests", st.session_state.wedding_id, limit=500)
-    filtered_guests = filter_by_side(guests_list)
-    confirmed_rsvp = sum(1 for g in filtered_guests if str(g.get("rsvp","")).lower() == "yes")
-    
-    vendors_list = list_rows("vendors", st.session_state.wedding_id, limit=200)
-    filtered_vendors = filter_by_side(vendors_list)
-    
-    funcs_list = list_rows("wedding_functions", st.session_state.wedding_id, limit=100)
-    filtered_funcs = filter_by_side(funcs_list)
+    filtered_tasks = filter_by_side(safe_rows("tasks", 300))
+    filtered_guests = filter_by_side(safe_rows("guests", 1000))
+    filtered_vendors = filter_by_side(safe_rows("vendors", 200))
+    filtered_funcs = filter_by_side(safe_rows("wedding_functions", 100))
 
+    completed_tasks = sum(1 for t in filtered_tasks if is_done(t))
+    total_tasks = len(filtered_tasks)
+    total_pax = sum(to_int(g.get("pax"), 1) for g in filtered_guests)
+    yes_pax = sum(to_int(g.get("pax"), 1) for g in filtered_guests if str(g.get("rsvp") or "").lower() == "yes")
+    rsvp_pending = sum(1 for g in filtered_guests if str(g.get("rsvp") or "pending").lower() == "pending")
+
+    st.markdown('<div class="section-label">At a glance</div>', unsafe_allow_html=True)
+    c1, c2, c3, c4 = st.columns(4)
     c1.metric("📋 Task Progress", f"{completed_tasks} / {total_tasks}", delta=f"{int((completed_tasks/total_tasks)*100) if total_tasks > 0 else 0}% Done")
-    c2.metric("👥 Confirmed Guests", f"{confirmed_rsvp} / {len(filtered_guests)}")
+    c2.metric("👥 RSVP Confirmed (people)", f"{yes_pax} / {total_pax}", delta=f"{rsvp_pending} awaiting reply", delta_color="off")
     c3.metric("📞 Booked Vendors", len(filtered_vendors))
     c4.metric("💒 Total Functions", len(filtered_funcs))
+
+    # Needs-attention strip: what to act on today
+    open_tasks = [t for t in filtered_tasks if t.get("title") and not is_done(t)]
+    overdue_tasks = [t for t in open_tasks if task_bucket(t) == "overdue"]
+    week_tasks = [t for t in open_tasks if task_bucket(t) == "this_week"]
+    invite_tracking = has_columns("guests", "invite_status")
+    invites_pending = sum(1 for g in filtered_guests if str(g.get("invite_status") or "Not Sent").lower() == "not sent")
+
+    st.markdown('<div class="section-label">Needs attention</div>', unsafe_allow_html=True)
+    a1, a2, a3, a4 = st.columns(4)
+    a1.metric("⏰ Overdue Tasks", len(overdue_tasks), delta="act now" if overdue_tasks else "all clear", delta_color="inverse" if overdue_tasks else "off")
+    a2.metric("📆 Due in Next 7 Days", len(week_tasks))
+    a3.metric("✉️ Invites Not Sent", invites_pending if invite_tracking else "—",
+              help=None if invite_tracking else "Run database/schema.sql in Supabase to enable invite tracking.")
+    a4.metric("🙋 RSVP Pending (entries)", rsvp_pending)
+
+    room_conflicts = find_room_conflicts(filter_by_side(safe_rows("rooms", 500)))
+    if room_conflicts:
+        st.warning(f"🏨 {len(room_conflicts)} room double-booking(s) detected. Open **People → Room Allocations** to fix.")
+
+    payment_rows = filter_by_side(safe_rows("payments", 1000))
+    vendor_dues = vendor_balances(filtered_vendors, payment_rows)
+    vendors_owed = [b for b in vendor_dues if b["status"] == "Balance due"]
+    total_owed = sum(b["balance"] for b in vendors_owed)
 
     st.markdown("---")
 
@@ -369,52 +591,76 @@ if page == "🏠 Home":
     with col_left:
         st.subheader("🚨 Priority Action Items")
         if filtered_tasks:
-            # Filter out tasks that have no title to avoid empty cards
-            valid_pending_tasks = [t for t in filtered_tasks if t.get("status") != "Done" and t.get("title")]
-            
+            valid_pending_tasks = sort_tasks_by_due(open_tasks)
+
             if valid_pending_tasks:
-                for t in valid_pending_tasks[:4]:
+                for t in valid_pending_tasks[:5]:
                     with st.container(border=True):
                         t_col1, t_col2 = st.columns([3, 1])
-                        t_col1.markdown(f"**📌 {t.get('title')}**")
-                        t_col1.caption(f"Due: {str(t.get('due_date','TBD'))[:10]} • Owner: {t.get('owner','N/A')}")
-                        
+                        flag = "🔴 " if task_bucket(t) == "overdue" else ("🟠 " if task_bucket(t) == "this_week" else "📌 ")
+                        t_col1.markdown(f"**{flag}{t.get('title')}**")
+                        t_col1.caption(f"Due: {str(t.get('due_date') or 'TBD')[:10]} • Owner: {t.get('owner') or 'N/A'} • Priority: {t.get('priority') or 'Medium'}")
+
                         # Quick status toggle directly on home page
                         if t_col2.button("✅ Done", key=f"home_done_{t.get('id')}"):
                             if is_configured():
                                 update_row("tasks", t["id"], {"status": "Done"})
                                 st.rerun()
+                if len(valid_pending_tasks) > 5:
+                    st.caption(f"+ {len(valid_pending_tasks) - 5} more open tasks in **Plan → Master Checklist**.")
             else:
                 st.success("All tasks for this profile are completed! 🎉")
         else:
-            st.info("No tasks logged yet. Head to Plan to add some.")
+            st.info("No tasks logged yet. Head to Plan to add some — or load the suggested countdown checklist there.")
 
     with col_right:
         st.subheader("📍 Upcoming Functions Roadmap")
         if filtered_funcs:
-            sorted_funcs = sorted([f for f in filtered_funcs if f.get("name") or f.get("function_event")], key=lambda x: str(x.get("event_date", "9999-12-31")))
+            today_d = date.today()
+            named_funcs = [f for f in filtered_funcs if first_value(f, "name", "function_event", default=None)]
+            upcoming_funcs = [f for f in named_funcs
+                              if (parse_date(first_value(f, "event_date", "planned_date", default=None)) or date.max) >= today_d]
+            sorted_funcs = sorted(upcoming_funcs, key=lambda x: parse_date(first_value(x, "event_date", "planned_date", default=None)) or date.max)
             if sorted_funcs:
                 for f in sorted_funcs[:3]:
+                    f_date = parse_date(first_value(f, "event_date", "planned_date", default=None))
+                    until = f" • in {(f_date - today_d).days} day(s)" if f_date else ""
+                    time_txt = first_value(f, "event_time", "time", default="")
                     with st.container(border=True):
-                        st.markdown(f"**🪔 {f.get('name', f.get('function_event'))}**")
-                        st.caption(f"📅 {str(f.get('event_date', f.get('planned_date', 'TBD')))[:10]} | 📍 {f.get('venue', f.get('location', 'TBD'))}")
+                        st.markdown(f"**🪔 {first_value(f, 'name', 'function_event')}**")
+                        st.caption(f"📅 {f_date.isoformat() if f_date else 'TBD'}{(' ' + str(time_txt)) if time_txt else ''}{until} | 📍 {first_value(f, 'venue', 'location', default='TBD')}")
+            elif named_funcs:
+                st.success("All scheduled functions are done. 🎉")
             else:
                 st.info("No active functions found.")
         else:
             st.info("No wedding functions scheduled yet.")
-            
+
         st.markdown("### 💰 Budget Snapshot")
-        budgets_list = filter_by_side(list_rows("budgets", st.session_state.wedding_id, limit=200))
+        budgets_list = filter_by_side(safe_rows("budgets", 200))
         if budgets_list:
             df_b = pd.DataFrame(budgets_list)
-            tot_p = float(df_b["planned"].fillna(0).sum()) if "planned" in df_b.columns else 0.0
-            tot_a = float(df_b["actual"].fillna(0).sum()) if "actual" in df_b.columns else 0.0
+            tot_p = float(pd.to_numeric(df_b["planned"], errors="coerce").fillna(0).sum()) if "planned" in df_b.columns else 0.0
+            tot_a = float(pd.to_numeric(df_b["actual"], errors="coerce").fillna(0).sum()) if "actual" in df_b.columns else 0.0
             st.progress(min(tot_a / tot_p if tot_p > 0 else 0.0, 1.0), text=f"Spent ₹{tot_a:,.0f} of ₹{tot_p:,.0f} Planned")
+            budget_watch = [h for h in budget_health(budgets_list, payment_rows) if h["status"] in ("over", "near", "no_budget")]
+            if budget_watch:
+                flags = {"over": "🔴 over", "near": "🟠 nearly used", "no_budget": "⚪ no budget set"}
+                st.warning("📊 Budget watch: " + " • ".join(f"{h['category']} ({flags[h['status']]})" for h in budget_watch[:4]))
         else:
             st.caption("No budget tracking data added yet.")
+        if vendors_owed:
+            st.caption(f"💳 Still owed to vendors: **₹{total_owed:,.0f}** across {len(vendors_owed)} vendor(s) — see **Money → Dues & Alerts**.")
+
+    st.markdown("---")
+    with st.expander("📣 Daily digest — copy or share with the family group"):
+        st.caption("A short summary of what needs attention today. Paste it into the family WhatsApp group.")
+        digest_text = daily_digest_text(name, wd, filtered_tasks, filtered_funcs, vendor_dues, rsvp_pending)
+        st.code(digest_text, language=None)
+        st.link_button("💬 Share on WhatsApp", f"https://wa.me/?text={urllib.parse.quote(digest_text)}")
 # ---------- Plan ----------
 elif page == "📅 Plan":
-    st.title(f"📅 Plan — {selected_profile} View")
+    page_header("📅 Plan", "Wedding functions, schedule and the master checklist")
     tab1, tab2 = st.tabs(["Wedding Functions", "Master Checklist"])
 
     with tab1:
@@ -554,7 +800,10 @@ elif page == "📅 Plan":
                                 except ValueError:
                                     parsed_date = wd
                                 new_date = st.date_input("Event Date", value=parsed_date, key=f"date_{f.get('id')}")
-                                new_venue = st.text_input("Venue / Location", value=str(f.get('venue', f.get('location', ''))), key=f"venue_{f.get('id')}")
+                                new_venue = st.text_input("Venue / Location", value=str(first_value(f, 'venue', 'location', default='')), key=f"venue_{f.get('id')}")
+                                time_tracked = has_columns("wedding_functions", "event_time")
+                                if time_tracked:
+                                    new_time = st.text_input("Time / Muhurat", value=str(first_value(f, "event_time", default="")), placeholder="e.g., 10:30 AM (Muhurat 11:42 AM)", key=f"time_{f.get('id')}")
                             with det_col2:
                                 new_notes = f.get('typical_maharashtrian_context', f.get('notes', ''))
                                 new_guests = st.number_input("Estimated Guests", value=int(f.get('guests_est', 0) or 0), step=10, key=f"guests_{f.get('id')}")
@@ -576,6 +825,8 @@ elif page == "📅 Plan":
                                             "side": new_side,
                                             "sort_order": int(new_order)
                                         }
+                                        if time_tracked:
+                                            update_payload["event_time"] = new_time
                                         update_row("wedding_functions", f["id"], update_payload)
                                         if f"order_{f.get('id')}" in st.session_state:
                                             del st.session_state[f"order_{f.get('id')}"]
@@ -591,6 +842,13 @@ elif page == "📅 Plan":
         else:
             st.info("No wedding functions added yet. Use the form below to create your first event!")
 
+        if funcs:
+            with st.expander("📤 Share schedule (WhatsApp / copy)"):
+                st.caption("A clean text version of the schedule — paste it into the family WhatsApp group.")
+                share_text = schedule_share_text(name, wd, funcs)
+                st.code(share_text, language=None)
+                st.link_button("💬 Share on WhatsApp", f"https://wa.me/?text={urllib.parse.quote(share_text)}")
+
         st.markdown("---")
         with st.expander("➕ Add New Wedding Function"):
             with st.form("function_form"):
@@ -601,11 +859,14 @@ elif page == "📅 Plan":
                 c, d = st.columns(2)
                 fvenue = c.text_input("Venue / Location Name")
                 fnotes = d.text_input("Typical Maharashtrian Context", placeholder="e.g., Traditional pre-wedding family feast")
+                time_tracked_add = has_columns("wedding_functions", "event_time")
+                if time_tracked_add:
+                    ftime = st.text_input("Time / Muhurat", placeholder="e.g., 10:30 AM (Muhurat 11:42 AM)")
                 
                 if st.form_submit_button("✨ Add Ceremony to Roadmap"):
                     if is_configured() and fname:
                         current_side_val = st.session_state.get("selected_side", "bride")
-                        insert_row("wedding_functions", {
+                        new_function = {
                             "wedding_id": st.session_state.wedding_id,
                             "side": current_side_val if current_side_val != "both" else "common",
                             "name": fname, 
@@ -613,7 +874,10 @@ elif page == "📅 Plan":
                             "venue": fvenue,
                             "notes": fnotes,
                             "sort_order": 0
-                        })
+                        }
+                        if time_tracked_add:
+                            new_function["event_time"] = ftime
+                        insert_row("wedding_functions", new_function)
                         st.success("Function added successfully!")
                         st.rerun()
 
@@ -642,8 +906,8 @@ elif page == "📅 Plan":
             due = x.date_input("Due Date", value=date.today())
             priority = y.selectbox("Priority Level", ["Low", "Medium", "High", "Urgent"])
             
-            # Use text_input disabled=True so user cannot change the locked owner tag
-            owner = z.text_input("Owner Tag", value=fixed_owner, disabled=True)
+            # Defaults to the side's tag; type a person's name to assign the task to them
+            owner = z.text_input("Assigned to", value=fixed_owner, help="Leave as is, or type who is responsible (e.g., Mama, Priya).")
             
             category_options = [
                 "Invitations & Stationery", 
@@ -668,42 +932,123 @@ elif page == "📅 Plan":
                         "title": title,
                         "due_date": due.isoformat(), 
                         "priority": priority,
-                        "owner": fixed_owner, 
+                        "owner": owner.strip() or fixed_owner, 
                         "category": category, 
                         "status": "Not Started"
                     })
                     st.success("Task added successfully.")
                     st.rerun()
 
-        tasks = filter_by_side(list_rows("tasks", st.session_state.wedding_id, limit=200))
-        if tasks:
-            for t in tasks:
-                if t.get("title"):
-                    with st.container(border=True):
-                        c1, c2, c3, c4 = st.columns([3, 2, 1.5, 0.8])
-                        c1.markdown(f"**📌 {t.get('title')}**")
-                        c1.caption(f"Domain: {t.get('category','General')} • Owner: {t.get('owner','Unassigned')} • Side: {t.get('side','common').capitalize()}")
-                        c2.write(f"Due: {str(t.get('due_date','TBD'))[:10]}")
-                        
-                        current_status = t.get("status") if t.get("status") in ["Not Started", "In Progress", "Done"] else "Not Started"
-                        status_options = ["Not Started", "In Progress", "Done"]
-                        new_status = c3.selectbox("Status", status_options, index=status_options.index(current_status), key=f"status_{t.get('id')}")
-                        if new_status != t.get("status") and is_configured():
-                            update_row("tasks", t["id"], {"status": new_status})
-                            st.rerun()
-                            
-                        with c4:
-                            st.write("") # vertical spacing alignment
-                            if st.button("🗑️", key=f"del_task_{t.get('id')}", help="Delete Task"):
-                                if is_configured():
-                                    delete_row("tasks", t["id"])
-                                    st.warning("Task deleted.")
-                                    st.rerun()
+        all_tasks = [t for t in filter_by_side(safe_rows("tasks", 500)) if t.get("title")]
+
+        if not IS_PUBLIC:
+            with st.expander("🌱 Load suggested countdown checklist (Maharashtrian wedding)"):
+                st.caption("Adds ready-made tasks timed backwards from the wedding date — venue & muhurat, invitations, "
+                           "attire, samagri, final headcount and more. Tasks already on your list are skipped, and "
+                           "nothing is created already overdue.")
+                existing_titles = {str(t.get("title")).strip().lower() for t in all_tasks}
+                suggestions = [s for s in starter_tasks(wd, locked_side)
+                               if s["title"].strip().lower() not in existing_titles]
+                st.write(f"**{len(suggestions)}** suggested task(s) not yet on your list.")
+                if st.button("➕ Add suggested tasks", key="load_starter_tasks", disabled=not suggestions):
+                    if is_configured():
+                        with st.spinner("Adding suggested tasks..."):
+                            for s in suggestions:
+                                insert_row("tasks", {
+                                    "wedding_id": st.session_state.wedding_id,
+                                    "side": locked_side,
+                                    "owner": fixed_owner,
+                                    "status": "Not Started",
+                                    **s,
+                                })
+                        st.success(f"Added {len(suggestions)} tasks.")
+                        st.rerun()
+
+        if all_tasks:
+            with st.expander("👤 Tasks by owner — who needs to do what"):
+                owner_groups = tasks_by_owner(all_tasks)
+                st.dataframe(
+                    pd.DataFrame([{"Owner": g["owner"], "Open": len(g["open"]), "Overdue": g["overdue"], "Done": g["done"]}
+                                  for g in owner_groups]),
+                    use_container_width=True, hide_index=True,
+                )
+                owners_with_work = [g["owner"] for g in owner_groups if g["open"]]
+                if owners_with_work:
+                    picked_owner = st.selectbox("Show to-do list for", owners_with_work, key="owner_view_pick")
+                    picked_group = next(g for g in owner_groups if g["owner"] == picked_owner)
+                    owner_text = owner_task_text(picked_owner, picked_group["open"], name)
+                    st.code(owner_text, language=None)
+                    st.link_button(f"💬 Send {picked_owner}'s list on WhatsApp", f"https://wa.me/?text={urllib.parse.quote(owner_text)}")
+                else:
+                    st.success("Nothing pending for anyone. 🎉")
+
+                open_for_assign = sort_tasks_by_due([t for t in all_tasks if not is_done(t)])
+                if not IS_PUBLIC and open_for_assign:
+                    st.markdown("###### 🔁 Reassign a task")
+                    with st.form("reassign_task_form", clear_on_submit=True):
+                        task_idx = st.selectbox(
+                            "Task", range(len(open_for_assign)),
+                            format_func=lambda i: f"{open_for_assign[i].get('title')} — now: {open_for_assign[i].get('owner') or 'Unassigned'}",
+                        )
+                        new_owner = st.text_input("New owner", placeholder="e.g., Mama, Priya, Dad")
+                        if st.form_submit_button("👤 Reassign"):
+                            if not new_owner.strip():
+                                st.error("Please enter who should own this task.")
+                            elif is_configured():
+                                update_row("tasks", open_for_assign[task_idx]["id"], {"owner": new_owner.strip()})
+                                st.success("Task reassigned.")
+                                st.rerun()
+
+            bucket_counts = {k: sum(1 for t in all_tasks if task_bucket(t) == k)
+                             for k in ("overdue", "this_week", "upcoming", "no_date", "done")}
+            st.caption(f"🔴 {bucket_counts['overdue']} overdue • 🟠 {bucket_counts['this_week']} due in 7 days • "
+                       f"✅ {bucket_counts['done']} of {len(all_tasks)} done")
+            task_view = st.radio("Show", ["Open", "Overdue", "Due in 7 days", "Done", "All"],
+                                 horizontal=True, key="task_view")
+            view_rules = {
+                "Open": lambda t: task_bucket(t) != "done",
+                "Overdue": lambda t: task_bucket(t) == "overdue",
+                "Due in 7 days": lambda t: task_bucket(t) == "this_week",
+                "Done": lambda t: task_bucket(t) == "done",
+                "All": lambda t: True,
+            }
+            shown_tasks = sort_tasks_by_due([t for t in all_tasks if view_rules[task_view](t)])
+            if not shown_tasks:
+                st.info("Nothing to show for this filter.")
+            for t in shown_tasks:
+                with st.container(border=True):
+                    c1, c2, c3, c4 = st.columns([3, 2, 1.5, 0.8])
+                    bucket = task_bucket(t)
+                    flag = {"overdue": "🔴 ", "this_week": "🟠 ", "done": "✅ "}.get(bucket, "📌 ")
+                    c1.markdown(f"**{flag}{t.get('title')}**")
+                    c1.caption(f"Domain: {t.get('category') or 'General'} • Owner: {t.get('owner') or 'Unassigned'} • "
+                               f"Side: {(t.get('side') or 'common').capitalize()} • Priority: {t.get('priority') or 'Medium'}")
+                    c2.write(f"Due: {str(t.get('due_date') or 'TBD')[:10]}" + (" ⚠️ overdue" if bucket == "overdue" else ""))
+
+                    status_options = ["Not Started", "In Progress", "Done"]
+                    if is_done(t):
+                        current_status = "Done"
+                    else:
+                        current_status = t.get("status") if t.get("status") in status_options else "Not Started"
+                    new_status = c3.selectbox("Status", status_options, index=status_options.index(current_status),
+                                              key=f"status_{t.get('id')}", disabled=IS_PUBLIC)
+                    # Compare with what the widget showed (not the raw DB value) so merely viewing never rewrites data.
+                    if not IS_PUBLIC and new_status != current_status and is_configured():
+                        update_row("tasks", t["id"], {"status": new_status})
+                        st.rerun()
+
+                    with c4:
+                        st.write("") # vertical spacing alignment
+                        if st.button("🗑️", key=f"del_task_{t.get('id')}", help="Delete Task"):
+                            if is_configured():
+                                delete_row("tasks", t["id"])
+                                st.warning("Task deleted.")
+                                st.rerun()
         else:
             st.info("No checklist tasks found for this profile view.")
 # ---------- People ----------
 elif page == "👥 People":
-    st.title("👥 People, Guest List & Room Manager")
+    page_header("👥 People", "Guest list, RSVPs, invitations and room allocation")
     
     tab1, tab2, tab3, tab4, tab5 = st.tabs([
         "📊 Guest Directory", 
@@ -738,15 +1083,27 @@ elif page == "👥 People":
         st.caption(f"Analyze guest demographics, review event participation, and manage your {selected_profile}-side roster.")
         
         if not df_guests.empty:
-            # Ensure safe fallbacks for schema columns
-            if "event_type" not in df_guests.columns:
-                df_guests["event_type"] = "Shaadi + Reception"
+            # Normalise fields so metrics, filters and the editable grid all agree
+            invite_tracked = has_columns("guests", "invite_status")
+            for col, options, default in (
+                ("event_type", EVENT_OPTIONS, "Shaadi + Reception"),
+                ("rsvp", RSVP_OPTIONS, "Pending"),
+                ("invite_status", INVITE_OPTIONS, "Not Sent"),
+            ):
+                if col not in df_guests.columns:
+                    df_guests[col] = default
+                lookup = {o.lower(): o for o in options}
+                df_guests[col] = (df_guests[col].fillna("").astype(str).str.strip().str.lower()
+                                  .map(lookup).fillna(default))
             if "pax" not in df_guests.columns:
                 df_guests["pax"] = 1
+            df_guests["pax"] = pd.to_numeric(df_guests["pax"], errors="coerce").fillna(1).astype(int)
+            df_guests["city"] = df_guests["city"].fillna("").astype(str)
+            df_guests["phone"] = df_guests["phone"].fillna("").astype(str)
 
             # --- INSIGHT METRICS & SUMMARY CARDS ---
             total_rows = len(df_guests)
-            total_headcount = int(df_guests["pax"].sum()) if "pax" in df_guests.columns else total_rows
+            total_headcount = int(df_guests["pax"].sum())
             unique_cities = df_guests["city"].replace("", pd.NA).dropna().nunique()
             with_phones = df_guests["phone"].replace("", pd.NA).dropna().count()
             phone_completion_pct = int((with_phones / total_rows) * 100) if total_rows > 0 else 0
@@ -756,6 +1113,31 @@ elif page == "👥 People":
             m2.metric("🏙️ Unique Cities", unique_cities, delta="Regions Covered" if unique_cities > 0 else None)
             m3.metric("📱 Contact Coverage", f"{phone_completion_pct}%", delta=f"{with_phones}/{total_rows} w/ Phone")
             m4.metric("🎉 Total Entries", total_rows)
+
+            # RSVP summary (people, not entries)
+            rsvp_pax = df_guests.groupby("rsvp")["pax"].sum()
+            r1, r2, r3, r4 = st.columns(4)
+            r1.metric("✅ Attending (people)", int(rsvp_pax.get("Yes", 0)))
+            r2.metric("⏳ Awaiting Reply", int(rsvp_pax.get("Pending", 0)))
+            r3.metric("🤔 Maybe", int(rsvp_pax.get("Maybe", 0)))
+            r4.metric("❌ Declined", int(rsvp_pax.get("No", 0)))
+
+            with st.expander("🍽️ Expected headcount for caterer & venue", expanded=False):
+                st.caption("People per event, counting guests invited to both events in each. "
+                           "Planning figure = Yes + Maybe + Awaiting (everyone who hasn't declined).")
+                headcount_rows = []
+                for event_label in ("Shaadi", "Reception"):
+                    attending = df_guests[df_guests["event_type"].isin([event_label, "Shaadi + Reception"])]
+                    by_rsvp = attending.groupby("rsvp")["pax"].sum()
+                    headcount_rows.append({
+                        "Event": event_label,
+                        "Confirmed (Yes)": int(by_rsvp.get("Yes", 0)),
+                        "Maybe": int(by_rsvp.get("Maybe", 0)),
+                        "Awaiting": int(by_rsvp.get("Pending", 0)),
+                        "Declined": int(by_rsvp.get("No", 0)),
+                        "Planning figure": int(attending[attending["rsvp"] != "No"]["pax"].sum()),
+                    })
+                st.dataframe(pd.DataFrame(headcount_rows), use_container_width=True, hide_index=True)
 
             st.markdown("---")
 
@@ -774,13 +1156,19 @@ elif page == "👥 People":
             st.markdown("---")
 
             # --- SEARCH & FILTER CONTROLS ---
-            fc1, fc2, fc3 = st.columns(3)
-            with fc1:
+            filter_cols = st.columns(5 if invite_tracked else 4)
+            with filter_cols[0]:
                 search_query = st.text_input("🔍 Search Guest Name", placeholder="Type name...", key="directory_search")
-            with fc2:
+            with filter_cols[1]:
                 city_filter = st.selectbox("🏙️ Filter City", ["All"] + sorted([str(c) for c in df_guests["city"].dropna().unique() if str(c).strip()]), key="directory_city_filter")
-            with fc3:
+            with filter_cols[2]:
                 event_filter = st.selectbox("🎉 Filter Event", ["All", "Shaadi", "Reception", "Shaadi + Reception"], key="directory_event_filter")
+            with filter_cols[3]:
+                rsvp_filter = st.selectbox("🙋 Filter RSVP", ["All"] + RSVP_OPTIONS, key="directory_rsvp_filter")
+            invite_filter = "All"
+            if invite_tracked:
+                with filter_cols[4]:
+                    invite_filter = st.selectbox("✉️ Filter Invite", ["All"] + INVITE_OPTIONS, key="directory_invite_filter")
             
             grid_df = df_guests.copy()
             if search_query:
@@ -789,11 +1177,16 @@ elif page == "👥 People":
                 grid_df = grid_df[grid_df["city"].astype(str).str.lower() == city_filter.lower()]
             if event_filter != "All":
                 grid_df = grid_df[grid_df["event_type"] == event_filter]
+            if rsvp_filter != "All":
+                grid_df = grid_df[grid_df["rsvp"] == rsvp_filter]
+            if invite_filter != "All":
+                grid_df = grid_df[grid_df["invite_status"] == invite_filter]
             
             st.caption(f"Showing **{len(grid_df)}** of **{total_rows}** matching records.")
             
-            display_cols = ["name", "side", "city", "phone", "event_type", "pax"]
+            display_cols = ["name", "side", "city", "phone", "event_type", "pax", "rsvp"] + (["invite_status"] if invite_tracked else [])
             valid_display_cols = [c for c in display_cols if c in grid_df.columns]
+            editable_cols = [c for c in valid_display_cols if c != "side"]
             
             if not grid_df.empty:
                 select_all_toggle = st.checkbox("☑️ Select All Filtered Guests", key="select_all_filtered_guests")
@@ -801,12 +1194,58 @@ elif page == "👥 People":
                 grid_df_selectable = grid_df.copy()
                 grid_df_selectable.insert(0, "Select", select_all_toggle)
                 
+                st.caption("✏️ Edit **name, city, phone, event, pax, RSVP or invite status** directly in the table, then click "
+                           "**Save Guest Changes**. Tick **Select** to delete guests.")
+                # Key includes the active filters so cell edits never get applied to a different set of rows.
+                editor_key = "guest_editor_" + "|".join(str(v) for v in (search_query, city_filter, event_filter, rsvp_filter, invite_filter))
                 edited_df = st.data_editor(
                     grid_df_selectable[["Select"] + valid_display_cols],
                     use_container_width=True,
                     hide_index=True,
-                    key="guest_delete_editor"
+                    disabled=["side"],
+                    column_config={
+                        "Select": st.column_config.CheckboxColumn("Select", help="Tick to delete"),
+                        "name": st.column_config.TextColumn("Name", required=True),
+                        "side": st.column_config.TextColumn("Side"),
+                        "city": st.column_config.TextColumn("City"),
+                        "phone": st.column_config.TextColumn("Phone"),
+                        "event_type": st.column_config.SelectboxColumn("Event", options=EVENT_OPTIONS, required=True),
+                        "pax": st.column_config.NumberColumn("Pax", min_value=1, max_value=50, step=1, required=True),
+                        "rsvp": st.column_config.SelectboxColumn("RSVP", options=RSVP_OPTIONS, required=True),
+                        "invite_status": st.column_config.SelectboxColumn("Invite", options=INVITE_OPTIONS, required=True),
+                    },
+                    key=editor_key
                 )
+
+                pending_edits = []
+                for row_idx in edited_df.index:
+                    before_row, after_row = grid_df.loc[row_idx], edited_df.loc[row_idx]
+                    changed = {}
+                    for col in editable_cols:
+                        if col == "pax":
+                            old_val, new_val = to_int(before_row[col], 1), to_int(after_row[col], 1)
+                        else:
+                            old_val = "" if pd.isna(before_row[col]) else str(before_row[col]).strip()
+                            new_val = "" if pd.isna(after_row[col]) else str(after_row[col]).strip()
+                        if old_val != new_val:
+                            changed[col] = new_val
+                    if changed and pd.notna(before_row["id"]):
+                        pending_edits.append((before_row["id"], changed))
+
+                if pending_edits:
+                    st.info(f"✏️ {len(pending_edits)} guest(s) edited — click **Save Guest Changes** to apply.")
+                if st.button("💾 Save Guest Changes", key="save_guest_changes", disabled=not pending_edits):
+                    if any("name" in changed and not changed["name"] for _, changed in pending_edits):
+                        st.error("Guest name cannot be empty.")
+                    elif is_configured():
+                        try:
+                            with st.spinner("⏳ Saving guest changes..."):
+                                for guest_id, changed in pending_edits:
+                                    update_row("guests", guest_id, changed)
+                            st.success(f"Saved changes for {len(pending_edits)} guest(s).")
+                            st.rerun()
+                        except Exception as err:
+                            st.error(f"Could not save: {err}. If this mentions a missing column, run database/schema.sql in Supabase.")
                 
                 selected_rows_to_delete = edited_df[edited_df["Select"] == True]
                 
@@ -815,56 +1254,76 @@ elif page == "👥 People":
                     if st.button("🗑️ Delete Selected Guests", type="primary"):
                         if is_configured():
                             with st.spinner("⏳ Deleting selected guests... Please wait."):
-                                for _, sel_row in selected_rows_to_delete.iterrows():
-                                    target_match = grid_df[grid_df["name"] == sel_row["name"]]
-                                    if not target_match.empty:
-                                        target_row = target_match.iloc[0]
-                                        if "id" in target_row and pd.notna(target_row["id"]):
-                                            delete_row("guests", target_row["id"])
+                                for sel_idx in selected_rows_to_delete.index:
+                                    guest_id = grid_df.loc[sel_idx, "id"]
+                                    if pd.notna(guest_id):
+                                        delete_row("guests", guest_id)
                             st.success("Successfully deleted selected guest(s)!")
                             st.rerun()
 
                 # --- CUSTOM WHATSAPP MESSAGE & BROADCAST CENTER ---
                 st.markdown("---")
                 st.markdown("### 💌 Custom WhatsApp Message & Broadcast Center")
-                st.caption("Customize your invite text below. Use variables like `{name}` and `{event}`. Click individual chat links to dispatch quickly down your filtered list.")
+                st.caption("Pick a preset or write your own. Variables: `{name}`, `{event}`, `{date}`. Tip: filter by **RSVP = Pending** or **Invite = Not Sent** first, then send down the list.")
 
-                # Default custom message template
-                default_template = "Hi {name}, we cordially invite you and your family to join us for our {event} celebrations! Looking forward to celebrating together."
-                
+                message_presets = {
+                    "Invitation": "Hi {name}, we cordially invite you and your family to join us for our {event} celebrations on {date}! Looking forward to celebrating together.",
+                    "RSVP reminder": "Hi {name}, a gentle reminder to confirm your presence at our {event} on {date}. Please reply with the number of people who will attend. 🙏",
+                    "Venue & timings": "Hi {name}, looking forward to seeing you at our {event} on {date}! Venue, timings and the full schedule will be shared here shortly. 🪔",
+                    "Thank you": "Hi {name}, thank you for being part of our {event} celebrations. Your presence and blessings meant the world to us! 🙏",
+                }
+                preset_choice = st.selectbox("📋 Message preset", list(message_presets), key="broadcast_preset")
+
                 custom_msg_template = st.text_area(
                     "✏️ Edit Broadcast Message Template",
-                    value=default_template,
+                    value=message_presets[preset_choice],
                     height=100,
-                    help="Use {name} for the guest's name and {event} for their assigned event type."
+                    key=f"broadcast_template_{preset_choice}",
+                    help="Use {name} for the guest's name, {event} for their event and {date} for the wedding date."
                 )
+                wedding_date_text = wd.strftime("%d %B %Y")
 
                 with st.expander(f"🚀 View Broadcast Queue ({len(grid_df)} Filtered Guests)", expanded=True):
-                    import urllib.parse
-                    
                     valid_broadcast_count = 0
+                    invalid_numbers = []
                     for _, row in grid_df.iterrows():
-                        phone_val = row.get("phone", "")
-                        if pd.notna(phone_val) and str(phone_val).strip():
-                            valid_broadcast_count += 1
-                            clean_phone = "".join(filter(str.isdigit, str(phone_val)))
-                            
-                            # Format template dynamically per guest
-                            formatted_msg = custom_msg_template.format(
-                                name=row["name"],
-                                event=row.get("event_type", "wedding")
-                            )
-                            encoded_msg = urllib.parse.quote(formatted_msg)
-                            wa_url = f"https://wa.me/{clean_phone}?text={encoded_msg}"
-                            
-                            b_cols = st.columns([3, 2, 2, 2])
-                            b_cols[0].write(f"**{row['name']}**")
-                            b_cols[1].write(f"📞 {phone_val}")
-                            b_cols[2].write(f"🎉 {row['event_type']}")
-                            b_cols[3].markdown(f"[💬 Send WhatsApp]({wa_url})", unsafe_allow_html=True)
-                    
+                        wa_number = whatsapp_number(row.get("phone", ""))
+                        if not wa_number:
+                            if str(row.get("phone", "")).strip():
+                                invalid_numbers.append(str(row["name"]))
+                            continue
+                        valid_broadcast_count += 1
+                        formatted_msg = render_template(
+                            custom_msg_template,
+                            name=row["name"],
+                            event=row.get("event_type", "wedding"),
+                            date=wedding_date_text,
+                        )
+                        wa_url = f"https://wa.me/{wa_number}?text={urllib.parse.quote(formatted_msg)}"
+
+                        b_cols = st.columns([3, 2, 2, 2])
+                        b_cols[0].write(f"**{row['name']}**")
+                        b_cols[1].write(f"📞 {row.get('phone', '')}")
+                        b_cols[2].write(f"🎉 {row['event_type']}")
+                        b_cols[3].markdown(f"[💬 Send WhatsApp]({wa_url})", unsafe_allow_html=True)
+
                     if valid_broadcast_count == 0:
                         st.info("None of the filtered guests have valid phone numbers entered. Add phone numbers via Quick Edit or Quick Add to enable broadcasting.")
+                    if invalid_numbers:
+                        st.warning(f"📵 {len(invalid_numbers)} guest(s) have phone numbers that don't look valid: " + ", ".join(invalid_numbers[:10]) + ("…" if len(invalid_numbers) > 10 else ""))
+
+                if invite_tracked and len(grid_df) > 0:
+                    to_mark = grid_df[(grid_df["invite_status"] == "Not Sent") & grid_df["id"].notna()]
+                    if st.button(f"✅ Mark {len(to_mark)} filtered 'Not Sent' guest(s) as Sent", key="mark_invites_sent", disabled=to_mark.empty):
+                        if is_configured():
+                            try:
+                                with st.spinner("⏳ Updating invite status..."):
+                                    for guest_id in to_mark["id"]:
+                                        update_row("guests", guest_id, {"invite_status": "Sent"})
+                                st.success("Marked as Sent!")
+                                st.rerun()
+                            except Exception as err:
+                                st.error(f"Could not update: {err}")
             else:
                 st.info("No guests match your current filters.")
         else:
@@ -872,7 +1331,146 @@ elif page == "👥 People":
     # --- TAB 2: Room Allocations ---
     with tab2:
         st.markdown("### 🏨 Room Allocations & Stay Manager")
-        st.info("🚧 **Work in progress!** Room allocation feature is currently under development and will be live soon.")
+        rooms_ready = has_columns("rooms", "side", "hotel", "adults", "children", "room_type", "notes")
+        if not rooms_ready:
+            st.warning("Room allocation needs a few new database columns. Run the latest `database/schema.sql` "
+                       "in the Supabase SQL Editor (it is safe to re-run), then refresh this page.")
+        else:
+            room_rows = filter_by_side(safe_rows("rooms", 500))
+            room_df = pd.DataFrame(room_rows) if room_rows else pd.DataFrame()
+            for col in ["id", "hotel", "room_no", "room_type", "guest_name", "adults", "children", "check_in", "check_out", "notes", "side"]:
+                if col not in room_df.columns:
+                    room_df[col] = None
+            if not room_df.empty:
+                room_df["hotel"] = [str(first_value(r, "hotel", "building_hotel")) for r in room_df.to_dict("records")]
+                room_df["guest_name"] = [str(first_value(r, "guest_name", "guest_family")) for r in room_df.to_dict("records")]
+                room_df["adults"] = [to_int(v) for v in room_df["adults"]]
+                room_df["children"] = [to_int(v) for v in room_df["children"]]
+                room_df["check_in"] = [parse_date(v) for v in room_df["check_in"]]
+                room_df["check_out"] = [parse_date(v) for v in room_df["check_out"]]
+
+            r_conflicts = find_room_conflicts(room_rows)
+            m1, m2, m3 = st.columns(3)
+            m1.metric("🛏️ Rooms allocated", len(room_df))
+            m2.metric("👥 People housed", int(room_df["adults"].sum() + room_df["children"].sum()) if not room_df.empty else 0)
+            m3.metric("⚠️ Double bookings", len(r_conflicts))
+            for first, second in r_conflicts:
+                st.error(f"Room **{first_value(first, 'room_no')}** at {first_value(first, 'hotel', 'building_hotel', default='the venue')} "
+                         f"is booked for both **{first_value(first, 'guest_name', 'guest_family')}** and "
+                         f"**{first_value(second, 'guest_name', 'guest_family')}** on overlapping dates.")
+
+            if not IS_PUBLIC:
+                with st.expander("➕ Allocate a room", expanded=room_df.empty):
+                    known_guests = sorted({str(g.get("name", "")).strip() for g in filter_by_side(safe_rows("guests", 1000)) if str(g.get("name", "")).strip()})
+                    with st.form("room_alloc_form", clear_on_submit=True):
+                        rc1, rc2, rc3 = st.columns(3)
+                        r_hotel = rc1.text_input("Hotel / Venue", placeholder="e.g., Hotel Sai Palace")
+                        r_no = rc2.text_input("Room No. *", placeholder="e.g., 204")
+                        r_type = rc3.selectbox("Room type", ["Standard", "Deluxe", "Suite", "Dormitory", "Family room", "Other"])
+                        rg1, rg2 = st.columns(2)
+                        r_guest_pick = rg1.selectbox("Guest / family (from guest list)", ["— type below —"] + known_guests)
+                        r_guest_text = rg2.text_input("…or type a name", placeholder="e.g., Mama's family")
+                        ra1, ra2, ra3, ra4 = st.columns(4)
+                        r_adults = ra1.number_input("Adults", min_value=0, max_value=20, value=2, step=1)
+                        r_children = ra2.number_input("Children", min_value=0, max_value=20, value=0, step=1)
+                        r_in = ra3.date_input("Check-in", value=wd - timedelta(days=1))
+                        r_out = ra4.date_input("Check-out", value=wd + timedelta(days=1))
+                        r_notes = st.text_input("Notes", placeholder="e.g., Ground floor needed, elderly guests")
+                        if st.form_submit_button("🛏️ Save room allocation", type="primary"):
+                            guest_label = r_guest_text.strip() or (r_guest_pick if r_guest_pick != "— type below —" else "")
+                            if not r_no.strip() or not guest_label:
+                                st.error("Please enter a room number and who is staying there.")
+                            elif r_out < r_in:
+                                st.error("Check-out cannot be before check-in.")
+                            elif is_configured():
+                                try:
+                                    insert_row("rooms", {
+                                        "wedding_id": st.session_state.wedding_id,
+                                        "side": st.session_state.selected_side if st.session_state.selected_side != "both" else "common",
+                                        "hotel": r_hotel.strip(),
+                                        "room_no": r_no.strip(),
+                                        "room_type": r_type,
+                                        "guest_name": guest_label,
+                                        "adults": int(r_adults),
+                                        "children": int(r_children),
+                                        "check_in": r_in.isoformat(),
+                                        "check_out": r_out.isoformat(),
+                                        "notes": r_notes.strip(),
+                                    })
+                                    st.success("Room allocation saved!")
+                                    st.rerun()
+                                except Exception as err:
+                                    st.error(f"Database error: {err}")
+
+            if room_df.empty:
+                st.info("No rooms allocated yet. Use **Allocate a room** above to start.")
+            else:
+                room_df = room_df.sort_values(["check_in", "hotel", "room_no"], na_position="last").reset_index(drop=True)
+                room_cols = ["hotel", "room_no", "room_type", "guest_name", "adults", "children", "check_in", "check_out", "notes"]
+                grid = room_df[["id"] + room_cols].copy()
+                grid.insert(0, "Select", False)
+                room_editor = st.data_editor(
+                    grid.drop(columns=["id"]),
+                    use_container_width=True,
+                    hide_index=True,
+                    key=f"room_editor_{len(grid)}",
+                    column_config={
+                        "Select": st.column_config.CheckboxColumn("Select", help="Tick to delete"),
+                        "hotel": st.column_config.TextColumn("Hotel"),
+                        "room_no": st.column_config.TextColumn("Room", required=True),
+                        "room_type": st.column_config.SelectboxColumn("Type", options=["Standard", "Deluxe", "Suite", "Dormitory", "Family room", "Other"]),
+                        "guest_name": st.column_config.TextColumn("Guest / family", required=True),
+                        "adults": st.column_config.NumberColumn("Adults", min_value=0, max_value=20, step=1),
+                        "children": st.column_config.NumberColumn("Children", min_value=0, max_value=20, step=1),
+                        "check_in": st.column_config.DateColumn("Check-in"),
+                        "check_out": st.column_config.DateColumn("Check-out"),
+                        "notes": st.column_config.TextColumn("Notes"),
+                    },
+                )
+
+                room_changes = []
+                for idx in range(len(grid)):
+                    changed = {}
+                    for col in room_cols:
+                        old_val, new_val = room_df.at[idx, col], room_editor.at[idx, col]
+                        if col in ("adults", "children"):
+                            old_val, new_val = to_int(old_val), to_int(new_val)
+                        elif col in ("check_in", "check_out"):
+                            old_val, new_val = parse_date(old_val), parse_date(new_val)
+                        else:
+                            old_val = "" if pd.isna(old_val) else str(old_val).strip()
+                            new_val = "" if pd.isna(new_val) else str(new_val).strip()
+                        if old_val != new_val:
+                            changed[col] = new_val.isoformat() if hasattr(new_val, "isoformat") else new_val
+                    if changed and pd.notna(room_df.at[idx, "id"]):
+                        room_changes.append((room_df.at[idx, "id"], changed))
+
+                if room_changes:
+                    st.info(f"✏️ {len(room_changes)} room(s) edited — click **Save room changes** to apply.")
+                if st.button("💾 Save room changes", key="save_room_changes", disabled=not room_changes):
+                    if any("room_no" in c and not c["room_no"] for _, c in room_changes):
+                        st.error("Room number cannot be empty.")
+                    elif is_configured():
+                        try:
+                            for room_id, changed in room_changes:
+                                update_row("rooms", room_id, changed)
+                            st.success("Room changes saved!")
+                            st.rerun()
+                        except Exception as err:
+                            st.error(f"Could not save: {err}")
+
+                picked = [room_df.at[i, "id"] for i in range(len(grid)) if bool(room_editor.at[i, "Select"]) and pd.notna(room_df.at[i, "id"])]
+                if picked:
+                    st.warning(f"⚠️ **{len(picked)} room allocation(s) selected for deletion.**")
+                    if st.button("🗑️ Delete selected rooms", type="primary", key="delete_rooms"):
+                        if is_configured():
+                            try:
+                                for room_id in picked:
+                                    delete_row("rooms", room_id)
+                                st.success("Deleted!")
+                                st.rerun()
+                            except Exception as err:
+                                st.error(f"Could not delete: {err}")
 
     # --- TAB 3: Quick Add (tagged to your logged-in side) ---
     with tab3:
@@ -1040,9 +1638,9 @@ elif page == "👥 People":
                 st.error(f"⚠️ Could not read the uploaded file. Error details: {e}")
 # ---------- Money ----------
 elif page == "💰 Money":
-    st.title(f"💰 Money & Vendor Payouts — {selected_profile} View")
+    page_header("💰 Money", "Budget ledger, vendor payments, dues and alerts")
     
-    money_tab1, money_tab2 = st.tabs(["📊 Budget Ledger", "💳 Payments & Dues & History"])
+    money_tab1, money_tab2, money_tab3 = st.tabs(["📊 Budget Ledger", "💳 Payments & Dues & History", "🚨 Dues & Alerts"])
     
     # Custom CSS to increase table font size across the money section
     st.markdown("""
@@ -1400,11 +1998,68 @@ elif page == "💰 Money":
                         st.error(f"Error clearing records: {e}")
         else:
             st.info(f"No transaction records logged yet for category: **{selected_pay_cat}**.")
+
+    with money_tab3:
+        st.markdown("### 🚨 Vendor Dues & Budget Alerts")
+        st.caption("Who still needs to be paid, and which budget categories are close to (or over) their limit.")
+        dues_vendors = filter_by_side(safe_rows("vendors", 500))
+        dues_payments = filter_by_side(safe_rows("payments", 1000))
+        dues_budgets = filter_by_side(safe_rows("budgets", 500))
+        dues_guests = filter_by_side(safe_rows("guests", 1000))
+
+        balances = vendor_balances(dues_vendors, dues_payments)
+        health = budget_health(dues_budgets, dues_payments)
+
+        total_contracts = sum(b["contract"] for b in balances)
+        total_paid = sum(b["paid"] for b in balances)
+        total_balance = sum(b["balance"] for b in balances)
+        total_spent = sum(row["spent"] for row in health)
+        expected_guests = sum(to_int(g.get("pax"), 1) for g in dues_guests if str(g.get("rsvp") or "").strip().lower() != "no")
+
+        d1, d2, d3, d4 = st.columns(4)
+        d1.metric("📋 Total contracts", f"₹{total_contracts:,.0f}")
+        d2.metric("✅ Paid so far", f"₹{total_paid:,.0f}")
+        d3.metric("⏳ Still to pay", f"₹{total_balance:,.0f}")
+        d4.metric("🍽️ Spend per expected guest", f"₹{total_spent / expected_guests:,.0f}" if expected_guests and total_spent else "—",
+                  help="Money committed so far ÷ guests whose RSVP is not 'No'.")
+
+        st.markdown("#### 💳 Vendor balances")
+        if balances:
+            status_icons = {"Balance due": "🟠 Balance due", "Settled": "✅ Settled",
+                            "No payments logged": "⚪ No payments logged", "Contract amount missing": "⚠️ Contract amount missing"}
+            vendor_table = pd.DataFrame([{
+                "Vendor": b["vendor"], "Category": b["category"], "Contract": b["contract"],
+                "Paid": b["paid"], "Balance": b["balance"], "Status": status_icons.get(b["status"], b["status"]),
+            } for b in balances])
+            money_cfg = {c: st.column_config.NumberColumn(c, format="₹%.0f") for c in ("Contract", "Paid", "Balance")}
+            st.dataframe(vendor_table, use_container_width=True, hide_index=True, column_config=money_cfg)
+            st.caption("Log advances and instalments in **Payments & Dues & History**; balances update automatically.")
+        else:
+            st.info("No vendors or payments yet. Add vendors on the **Vendors** page, then log payments here.")
+
+        st.markdown("#### 📊 Budget health")
+        if health:
+            for row in health:
+                if row["status"] == "over":
+                    st.error(f"🔴 **{row['category']}** is over budget by ₹{-row['remaining']:,.0f}.")
+                elif row["status"] == "near":
+                    st.warning(f"🟠 **{row['category']}** has used {row['used_pct']:.0f}% — only ₹{row['remaining']:,.0f} left.")
+                elif row["status"] == "no_budget":
+                    st.info(f"⚪ **{row['category']}** has ₹{row['spent']:,.0f} spent but no planned budget set.")
+            health_table = pd.DataFrame([{
+                "Category": row["category"], "Planned": row["planned"], "Committed": row["committed"],
+                "Paid": row["paid"], "Remaining": row["remaining"],
+                "Used": f"{row['used_pct']:.0f}%" if row["used_pct"] is not None else "—",
+            } for row in health])
+            health_cfg = {c: st.column_config.NumberColumn(c, format="₹%.0f") for c in ("Planned", "Committed", "Paid", "Remaining")}
+            st.dataframe(health_table, use_container_width=True, hide_index=True, column_config=health_cfg)
+        else:
+            st.info("No budget categories yet. Add planned amounts in the **Budget Ledger** tab.")
 # ---------- Vendors ----------
 elif page == "📞 Vendors":
-    st.title(f"📞 Vendors Directory & Contact Sharing — {selected_profile} View")
+    page_header("📞 Vendors", "Directory, contact sharing and printable contact sheet")
     
-    vendor_tab1, vendor_tab2 = st.tabs(["📋 Vendors Directory & Management", "📱 Share Vendor Contact & vCard QR"])
+    vendor_tab1, vendor_tab2, vendor_tab3 = st.tabs(["📋 Vendors Directory & Management", "📱 Share Vendor Contact & vCard QR", "🖨️ Contact Sheet"])
     
     preset_vendor_categories = [
         "Venue", "Catering", "Decor", "Photography & Videography", 
@@ -1646,9 +2301,33 @@ END:VCARD"""
         else:
             st.info("No vendor profiles found in the database. Please add vendors in the 'Vendors Directory' tab first.")
 
+    with vendor_tab3:
+        st.markdown("### 🖨️ Vendor Contact Sheet")
+        st.caption("Everyone's number in one place — download it, print it, or send it to the family point-persons for the wedding day.")
+        sheet_rows = vendor_contact_rows(filter_by_side(safe_rows("vendors", 500)))
+        if sheet_rows:
+            sheet_df = pd.DataFrame(sheet_rows).rename(columns={
+                "category": "Category", "vendor": "Vendor", "contact_person": "Contact person",
+                "phone": "Phone", "whatsapp": "WhatsApp",
+            })
+            st.dataframe(
+                sheet_df, use_container_width=True, hide_index=True,
+                column_config={"WhatsApp": st.column_config.LinkColumn("WhatsApp", display_text="💬 Chat")},
+            )
+            sheet_text = contact_sheet_text(name, sheet_rows)
+            dl1, dl2 = st.columns(2)
+            dl1.download_button("⬇️ Download as text (print / share)", sheet_text, file_name="vendor_contact_sheet.txt", mime="text/plain")
+            dl2.download_button("⬇️ Download as CSV (Excel)", sheet_df.drop(columns=["WhatsApp"]).to_csv(index=False),
+                                file_name="vendor_contact_sheet.csv", mime="text/csv")
+            with st.expander("📋 Copy as WhatsApp message"):
+                st.code(sheet_text, language=None)
+                st.link_button("💬 Share on WhatsApp", f"https://wa.me/?text={urllib.parse.quote(sheet_text)}")
+        else:
+            st.info("No vendors saved yet. Add vendors in the 'Vendors Directory' tab and they'll appear here.")
+
 # ---------- Personal Prep ----------
 elif page == "💍 Personal Prep":
-    st.title("💍 Personal Preparation & Trackers")
+    page_header("💍 Personal Prep", "Bride & groom prep, jewellery and grooming trackers")
     
     current_side_val = st.session_state.get("selected_side", "both")
     
@@ -1986,7 +2665,7 @@ elif page == "💍 Personal Prep":
             st.info("No grooming or salon sessions scheduled yet.")
 # ---------- Rituals ----------
 elif page == "🪔 Rituals":
-    st.title(f"🪔 Rituals & Guruji — {selected_profile} View")
+    page_header("🪔 Rituals", "Rituals, samagri tracker and Guruji coordination")
     tab1, tab2 = st.tabs(["🪔 Rituals & Samagri Tracker", "🕉️ Guruji & Pandit Coordination"])
     
     with tab1:
@@ -2222,7 +2901,7 @@ elif page == "🪔 Rituals":
 
 # ---------- Logistics ----------
 elif page == "🎪 Logistics":
-    st.title(f"🎪 Logistics & Venue Management — {selected_profile} View")
+    page_header("🎪 Logistics", "Venue, tent, decoration, transport and day-of essentials")
     
     # Pre-configured intelligent category-wise suggestions for wedding logistics
     logistics_templates = {
@@ -2395,7 +3074,7 @@ elif page == "🎪 Logistics":
 
 # ---------- Info, Stays & Memories ----------
 elif page == "📋 Info, Stays & Memories":
-    st.title(f"📋 Info, Stays & Memories — {selected_profile} View")
+    page_header("📋 Info, Stays & Memories", "Hotels, travel, emergency contacts and album links")
     
     tab_hub, tab_trans, tab_contacts, tab_mem = st.tabs([
         "🏨 Hotels & Venues", 
@@ -2798,15 +3477,75 @@ elif page == "📋 Info, Stays & Memories":
         else:
             st.info("No shared albums added yet. Use the form above to add Google Drive or Google Photos links.")
 
-# # ---------- Settings ----------
-# elif page == "⚙️ Settings":
-#     st.title("⚙️ Settings")
-#     st.subheader("💒 Profile Mode Active")
-#     st.write(f"Currently viewing: **{selected_profile}**")
-#     st.subheader("📥 Excel Import / 📤 Excel Export")
-#     st.info("The project includes a safe Excel import/export service. First configure Supabase and run the schema. Then use the importer script to map your actual bride/groom workbook sheets into the corresponding tables.")
-#     st.code("python tools/import_excel.py --groom path/to/groom.xlsx --bride path/to/bride.xlsx", language="bash")
-#     st.code("python tools/export_excel.py --output wedding_backup.xlsx", language="bash")
-#     st.subheader("Wedding Settings")
-#     st.write(f"Wedding date: **{wd.strftime('%d %B %Y')}**")
-#     st.write("Wedding ID:", st.session_state.wedding_id)
+# ---------- Backup & Settings ----------
+elif page == "⚙️ Backup & Settings":
+    page_header("⚙️ Backup & Settings", "Download backups, check the database and review security")
+    st.caption(f"Logged in as **{selected_profile}** • Wedding: **{name}** on {wd.strftime('%d %B %Y')} ({days_left} days to go)")
+
+    st.subheader("📥 Download a backup")
+    st.write("Take an Excel copy of everything you can see (one sheet per section). Handy to keep offline, share with a "
+             "planner, or just have if the internet fails on the day.")
+    backup_tables = {
+        "Functions": "wedding_functions", "Checklist": "tasks", "Guests": "guests", "Rooms": "rooms",
+        "Budget": "budgets", "Payments": "payments", "Vendors": "vendors", "Jewellery": "jewellery",
+        "Grooming": "grooming", "Rituals": "rituals", "Guruji": "guruji", "Logistics": "logistics",
+        "Photography & Info": "photography",
+    }
+    if not is_configured():
+        st.info("Connect Supabase to enable backups.")
+    else:
+        if st.button("📦 Prepare backup", key="prepare_backup"):
+            with st.spinner("Collecting your data..."):
+                sheets = {}
+                for sheet_name, table in backup_tables.items():
+                    rows = filter_by_side(safe_rows(table, 5000))
+                    if rows:
+                        sheets[sheet_name] = pd.DataFrame(rows)
+                st.session_state.backup_bytes = tables_to_excel_bytes(sheets)
+                st.session_state.backup_stamp = date.today().isoformat()
+        if st.session_state.get("backup_bytes"):
+            st.download_button(
+                "⬇️ Download Excel backup",
+                data=st.session_state.backup_bytes,
+                file_name=f"wedding_backup_{selected_profile.lower()}_{st.session_state.backup_stamp}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            st.caption(f"Backup prepared on {st.session_state.backup_stamp}. Click **Prepare backup** again for a fresh copy.")
+
+    st.markdown("---")
+    st.subheader("🩺 Database health check")
+    required_columns = {
+        "wedding_functions": ["side", "sort_order", "guests_est", "budget_inr", "event_time"],
+        "guests": ["side", "event_type", "pax", "rsvp", "invite_status"],
+        "rooms": ["side", "hotel", "adults", "children", "room_type", "notes"],
+        "budgets": ["side", "notes"],
+        "payments": ["side", "category", "total_contract", "notes"],
+        "photography": ["side", "notes"],
+    }
+    if st.button("🔄 Re-check database", key="recheck_db"):
+        _columns_available.clear()
+    if not is_configured():
+        st.info("Supabase is not configured, so there is nothing to check.")
+    else:
+        missing_by_table = {
+            table: [c for c in cols if not has_columns(table, c)]
+            for table, cols in required_columns.items()
+        }
+        missing_by_table = {t: m for t, m in missing_by_table.items() if m}
+        if not missing_by_table:
+            st.success("✅ Database is up to date — all newer features are available.")
+        else:
+            st.warning("Some newer features are switched off because these columns are missing:")
+            for table, missing in missing_by_table.items():
+                st.write(f"- `{table}`: {', '.join(missing)}")
+            st.info("Open the Supabase **SQL Editor**, paste the contents of `database/schema.sql` and run it. "
+                    "It is safe to run more than once. Then click **Re-check database**.")
+
+    st.markdown("---")
+    st.subheader("🔐 Security")
+    if _using_default_passkeys():
+        st.warning("Default passkeys are still active — anyone who guesses `bride123` / `groom123` can see your private data. "
+                   "Set your own under `[access]` in `.streamlit/secrets.toml` (or Streamlit Cloud → Settings → Secrets).")
+        st.code('[access]\nbride = "choose-a-strong-passkey"\ngroom = "choose-another-passkey"', language="toml")
+    else:
+        st.success("Custom passkeys are in use.")
