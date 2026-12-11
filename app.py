@@ -7,6 +7,7 @@ from services.helpers import (
     is_done, starter_tasks, first_value, find_room_conflicts, schedule_share_text,
     tables_to_excel_bytes, to_int, vendor_balances, budget_health, tasks_by_owner,
     owner_task_text, daily_digest_text, vendor_contact_rows, contact_sheet_text,
+    GUEST_TYPES, to_bool, guess_guest_type, guest_reached, guest_outreach_stats, guest_type_breakdown,
 )
 import html as _html
 import hmac
@@ -518,6 +519,9 @@ def has_columns(table, *columns):
 EVENT_OPTIONS = ["Shaadi + Reception", "Shaadi", "Reception"]
 RSVP_OPTIONS = ["Pending", "Yes", "Maybe", "No"]
 INVITE_OPTIONS = ["Not Sent", "Sent", "Card Delivered"]
+GUEST_TYPE_OPTIONS = GUEST_TYPES
+GUEST_TYPE_HELP = ("Immediate Family = parents, siblings, grandparents • Relative = uncles, aunts, cousins • "
+                   "Family Friend = friends of your parents • Friend = your own friends")
 
 def filter_by_side(rows):
     """Helper to filter rows based on session profile state."""
@@ -1077,6 +1081,9 @@ elif page == "👥 People":
 
     df_guests["name"] = df_guests["name"].astype(str)
 
+    # Guest type + call/WhatsApp tracking need the newer DB columns (database/schema.sql)
+    guest_cols_ready = has_columns("guests", "guest_type", "called", "whatsapp_sent")
+
     # --- TAB 1: Guest Directory & Insights ---
     with tab1:
         st.markdown("### 📊 Guest Directory & Insights")
@@ -1089,12 +1096,17 @@ elif page == "👥 People":
                 ("event_type", EVENT_OPTIONS, "Shaadi + Reception"),
                 ("rsvp", RSVP_OPTIONS, "Pending"),
                 ("invite_status", INVITE_OPTIONS, "Not Sent"),
+                ("guest_type", GUEST_TYPE_OPTIONS, "Not set"),
             ):
                 if col not in df_guests.columns:
                     df_guests[col] = default
                 lookup = {o.lower(): o for o in options}
                 df_guests[col] = (df_guests[col].fillna("").astype(str).str.strip().str.lower()
                                   .map(lookup).fillna(default))
+            for flag_col in ("called", "whatsapp_sent"):
+                if flag_col not in df_guests.columns:
+                    df_guests[flag_col] = False
+                df_guests[flag_col] = [to_bool(v) for v in df_guests[flag_col]]
             if "pax" not in df_guests.columns:
                 df_guests["pax"] = 1
             df_guests["pax"] = pd.to_numeric(df_guests["pax"], errors="coerce").fillna(1).astype(int)
@@ -1121,6 +1133,52 @@ elif page == "👥 People":
             r2.metric("⏳ Awaiting Reply", int(rsvp_pax.get("Pending", 0)))
             r3.metric("🤔 Maybe", int(rsvp_pax.get("Maybe", 0)))
             r4.metric("❌ Declined", int(rsvp_pax.get("No", 0)))
+
+            # Outreach + guest-type KPIs (need the newer DB columns)
+            if guest_cols_ready:
+                guest_records = df_guests.to_dict("records")
+                gstats = guest_outreach_stats(guest_records)
+                type_rows = guest_type_breakdown(guest_records, GUEST_TYPE_OPTIONS)
+                st.markdown('<div class="section-label">Outreach — who have we reached?</div>', unsafe_allow_html=True)
+                o1, o2, o3, o4 = st.columns(4)
+                o1.metric("📞 Called", f"{gstats['called']} / {gstats['entries']}",
+                          delta=f"{gstats['called_pct']}% of entries", delta_color="off")
+                o2.metric("💬 WhatsApp Sent", f"{gstats['whatsapp']} / {gstats['entries']}",
+                          delta=f"{gstats['whatsapp_pct']}% of entries", delta_color="off")
+                o3.metric("📭 Not Reached Yet", gstats["not_reached"], delta=f"{gstats['not_reached_people']} people", delta_color="off",
+                          help="No call, no WhatsApp and invite not sent yet.")
+                o4.metric("🔔 Chase for Reply", gstats["chase"], delta=f"{gstats['chase_people']} people", delta_color="off",
+                          help="Already contacted (call / WhatsApp / invite) but RSVP is still Pending.")
+
+                top_group = next((r for r in type_rows if r["type"] != "Not set"), None)
+                k1, k2, k3, k4 = st.columns(4)
+                k1.metric("📨 Response Rate", f"{gstats['response_pct']}%",
+                          delta=f"{gstats['replied']} of {gstats['entries']} replied", delta_color="off")
+                k2.metric("👨‍👩‍👧 Avg Party Size", gstats["avg_party"], help="People per guest entry.")
+                k3.metric("📵 No Usable Phone", gstats["no_phone"], help="Blank or invalid number — can't be called or WhatsApped.")
+                k4.metric("🏷️ Biggest Group", top_group["type"] if top_group else "—",
+                          delta=f"{top_group['people']} people" if top_group else None, delta_color="off")
+
+                with st.expander("👪 Guests by type (how many of each kind)", expanded=True):
+                    st.caption(GUEST_TYPE_HELP)
+                    type_df = pd.DataFrame(type_rows).rename(columns={
+                        "type": "Type", "entries": "Entries", "people": "People", "share_pct": "Share",
+                        "yes": "✅ Yes", "maybe": "🤔 Maybe", "pending": "⏳ Awaiting", "no": "❌ No",
+                    })[["Type", "Entries", "People", "Share", "✅ Yes", "🤔 Maybe", "⏳ Awaiting", "❌ No"]]
+                    t_left, t_right = st.columns([3, 2])
+                    t_left.dataframe(
+                        type_df, use_container_width=True, hide_index=True,
+                        column_config={"Share": st.column_config.ProgressColumn("Share", format="%d%%", min_value=0, max_value=100)},
+                    )
+                    t_right.bar_chart(pd.Series({r["type"]: r["people"] for r in type_rows}, name="People"))
+                    not_set_row = next((r for r in type_rows if r["type"] == "Not set"), None)
+                    if not_set_row:
+                        st.info(f"🏷️ {not_set_row['entries']} guest entr{'y has' if not_set_row['entries'] == 1 else 'ies have'} no type yet "
+                                f"({not_set_row['people']} people) — pick one in the **Type** column of the table below.")
+            else:
+                st.info("🏷️ **Guest type, 📞 Called and 💬 WhatsApp-sent tracking** will switch on after a one-time database update: "
+                        "run the latest `database/schema.sql` in the Supabase SQL Editor (safe to re-run), then open "
+                        "**Backup & Settings → Re-check database**.")
 
             with st.expander("🍽️ Expected headcount for caterer & venue", expanded=False):
                 st.caption("People per event, counting guests invited to both events in each. "
@@ -1169,7 +1227,22 @@ elif page == "👥 People":
             if invite_tracked:
                 with filter_cols[4]:
                     invite_filter = st.selectbox("✉️ Filter Invite", ["All"] + INVITE_OPTIONS, key="directory_invite_filter")
-            
+
+            type_filter, called_filter, wa_filter, smart_filter = "All", "All", "All", "All"
+            if guest_cols_ready:
+                filter_cols2 = st.columns(4)
+                with filter_cols2[0]:
+                    type_filter = st.selectbox("🏷️ Filter Guest Type", ["All"] + GUEST_TYPE_OPTIONS, key="directory_type_filter")
+                with filter_cols2[1]:
+                    called_filter = st.selectbox("📞 Filter Called", ["All", "Called", "Not called"], key="directory_called_filter")
+                with filter_cols2[2]:
+                    wa_filter = st.selectbox("💬 Filter WhatsApp", ["All", "Sent", "Not sent"], key="directory_wa_filter")
+                with filter_cols2[3]:
+                    smart_filter = st.selectbox(
+                        "🎯 Quick view", ["All", "📭 Not reached yet", "🔔 Chase for reply", "📵 No usable phone"],
+                        key="directory_smart_filter",
+                        help="Jump straight to the guests who need action. Matches the KPI cards above.")
+
             grid_df = df_guests.copy()
             if search_query:
                 grid_df = grid_df[grid_df["name"].str.contains(search_query, case=False, na=False)]
@@ -1181,10 +1254,25 @@ elif page == "👥 People":
                 grid_df = grid_df[grid_df["rsvp"] == rsvp_filter]
             if invite_filter != "All":
                 grid_df = grid_df[grid_df["invite_status"] == invite_filter]
-            
+            if type_filter != "All":
+                grid_df = grid_df[grid_df["guest_type"] == type_filter]
+            if called_filter != "All":
+                grid_df = grid_df[grid_df["called"] == (called_filter == "Called")]
+            if wa_filter != "All":
+                grid_df = grid_df[grid_df["whatsapp_sent"] == (wa_filter == "Sent")]
+            if smart_filter != "All":
+                reached = pd.Series([guest_reached(r) for r in grid_df.to_dict("records")], index=grid_df.index, dtype=bool)
+                pending_rsvp = grid_df["rsvp"] == "Pending"
+                no_phone = pd.Series([not whatsapp_number(p) for p in grid_df["phone"]], index=grid_df.index, dtype=bool)
+                grid_df = grid_df[{"📭 Not reached yet": ~reached,
+                                   "🔔 Chase for reply": reached & pending_rsvp,
+                                   "📵 No usable phone": no_phone}[smart_filter]]
+
             st.caption(f"Showing **{len(grid_df)}** of **{total_rows}** matching records.")
-            
-            display_cols = ["name", "side", "city", "phone", "event_type", "pax", "rsvp"] + (["invite_status"] if invite_tracked else [])
+
+            display_cols = (["name", "side"] + (["guest_type"] if guest_cols_ready else []) + ["city", "phone"]
+                            + (["called", "whatsapp_sent"] if guest_cols_ready else [])
+                            + ["event_type", "pax", "rsvp"] + (["invite_status"] if invite_tracked else []))
             valid_display_cols = [c for c in display_cols if c in grid_df.columns]
             editable_cols = [c for c in valid_display_cols if c != "side"]
             
@@ -1194,10 +1282,12 @@ elif page == "👥 People":
                 grid_df_selectable = grid_df.copy()
                 grid_df_selectable.insert(0, "Select", select_all_toggle)
                 
-                st.caption("✏️ Edit **name, city, phone, event, pax, RSVP or invite status** directly in the table, then click "
-                           "**Save Guest Changes**. Tick **Select** to delete guests.")
+                st.caption("✏️ Edit **name, type, city, phone, 📞 called, 💬 WhatsApp sent, event, pax, RSVP or invite status** "
+                           "directly in the table, then click **Save Guest Changes**. Tick **Select** to delete guests.")
                 # Key includes the active filters so cell edits never get applied to a different set of rows.
-                editor_key = "guest_editor_" + "|".join(str(v) for v in (search_query, city_filter, event_filter, rsvp_filter, invite_filter))
+                editor_key = "guest_editor_" + "|".join(str(v) for v in (
+                    search_query, city_filter, event_filter, rsvp_filter, invite_filter,
+                    type_filter, called_filter, wa_filter, smart_filter))
                 edited_df = st.data_editor(
                     grid_df_selectable[["Select"] + valid_display_cols],
                     use_container_width=True,
@@ -1207,8 +1297,11 @@ elif page == "👥 People":
                         "Select": st.column_config.CheckboxColumn("Select", help="Tick to delete"),
                         "name": st.column_config.TextColumn("Name", required=True),
                         "side": st.column_config.TextColumn("Side"),
+                        "guest_type": st.column_config.SelectboxColumn("Type", options=GUEST_TYPE_OPTIONS, required=True, help=GUEST_TYPE_HELP),
                         "city": st.column_config.TextColumn("City"),
                         "phone": st.column_config.TextColumn("Phone"),
+                        "called": st.column_config.CheckboxColumn("📞 Called", help="Tick once you have phoned this guest"),
+                        "whatsapp_sent": st.column_config.CheckboxColumn("💬 WhatsApp sent", help="Tick once you have sent the WhatsApp message"),
                         "event_type": st.column_config.SelectboxColumn("Event", options=EVENT_OPTIONS, required=True),
                         "pax": st.column_config.NumberColumn("Pax", min_value=1, max_value=50, step=1, required=True),
                         "rsvp": st.column_config.SelectboxColumn("RSVP", options=RSVP_OPTIONS, required=True),
@@ -1224,6 +1317,8 @@ elif page == "👥 People":
                     for col in editable_cols:
                         if col == "pax":
                             old_val, new_val = to_int(before_row[col], 1), to_int(after_row[col], 1)
+                        elif col in ("called", "whatsapp_sent"):
+                            old_val, new_val = to_bool(before_row[col]), to_bool(after_row[col])
                         else:
                             old_val = "" if pd.isna(before_row[col]) else str(before_row[col]).strip()
                             new_val = "" if pd.isna(after_row[col]) else str(after_row[col]).strip()
@@ -1286,6 +1381,10 @@ elif page == "👥 People":
                 with st.expander(f"🚀 View Broadcast Queue ({len(grid_df)} Filtered Guests)", expanded=True):
                     valid_broadcast_count = 0
                     invalid_numbers = []
+                    wa_unsent_ids = []
+                    if guest_cols_ready:
+                        st.caption("✅ = already marked as WhatsApp sent. Send the messages, then use "
+                                   "**Mark … as WhatsApp sent** below the list (or tick the box in the table).")
                     for _, row in grid_df.iterrows():
                         wa_number = whatsapp_number(row.get("phone", ""))
                         if not wa_number:
@@ -1293,6 +1392,9 @@ elif page == "👥 People":
                                 invalid_numbers.append(str(row["name"]))
                             continue
                         valid_broadcast_count += 1
+                        already_sent = guest_cols_ready and to_bool(row.get("whatsapp_sent"))
+                        if guest_cols_ready and not already_sent and pd.notna(row.get("id")):
+                            wa_unsent_ids.append(row["id"])
                         formatted_msg = render_template(
                             custom_msg_template,
                             name=row["name"],
@@ -1302,15 +1404,28 @@ elif page == "👥 People":
                         wa_url = f"https://wa.me/{wa_number}?text={urllib.parse.quote(formatted_msg)}"
 
                         b_cols = st.columns([3, 2, 2, 2])
-                        b_cols[0].write(f"**{row['name']}**")
+                        b_cols[0].write(f"{'✅ ' if already_sent else ''}**{row['name']}**")
                         b_cols[1].write(f"📞 {row.get('phone', '')}")
                         b_cols[2].write(f"🎉 {row['event_type']}")
-                        b_cols[3].markdown(f"[💬 Send WhatsApp]({wa_url})", unsafe_allow_html=True)
+                        b_cols[3].markdown(f"[{'🔁 Send again' if already_sent else '💬 Send WhatsApp'}]({wa_url})", unsafe_allow_html=True)
 
                     if valid_broadcast_count == 0:
                         st.info("None of the filtered guests have valid phone numbers entered. Add phone numbers via Quick Edit or Quick Add to enable broadcasting.")
                     if invalid_numbers:
                         st.warning(f"📵 {len(invalid_numbers)} guest(s) have phone numbers that don't look valid: " + ", ".join(invalid_numbers[:10]) + ("…" if len(invalid_numbers) > 10 else ""))
+
+                if guest_cols_ready and len(grid_df) > 0:
+                    if st.button(f"✅ Mark {len(wa_unsent_ids)} filtered guest(s) as WhatsApp sent", key="mark_wa_sent", disabled=not wa_unsent_ids,
+                                 help="Only guests with a valid phone number who are not already marked."):
+                        if is_configured():
+                            try:
+                                with st.spinner("⏳ Updating WhatsApp status..."):
+                                    for guest_id in wa_unsent_ids:
+                                        update_row("guests", guest_id, {"whatsapp_sent": True})
+                                st.success("Marked as WhatsApp sent!")
+                                st.rerun()
+                            except Exception as err:
+                                st.error(f"Could not update: {err}")
 
                 if invite_tracked and len(grid_df) > 0:
                     to_mark = grid_df[(grid_df["invite_status"] == "Not Sent") & grid_df["id"].notna()]
@@ -1490,6 +1605,15 @@ elif page == "👥 People":
             quick_event = q_col4.selectbox("Event Attendance *", ["Shaadi + Reception", "Shaadi", "Reception"])
             quick_pax = q_col5.number_input("No. of People (Pax) *", min_value=1, max_value=50, value=1, step=1)
 
+            quick_type, quick_called, quick_wa = "Not set", False, False
+            if guest_cols_ready:
+                t_col1, t_col2, t_col3 = st.columns(3)
+                quick_type = t_col1.selectbox("Guest Type", GUEST_TYPE_OPTIONS, help=GUEST_TYPE_HELP, key="quick_guest_type")
+                quick_called = t_col2.checkbox("📞 Already called", key="quick_called")
+                quick_wa = t_col3.checkbox("💬 WhatsApp already sent", key="quick_wa_sent")
+            else:
+                st.caption("🏷️ Guest type and call/WhatsApp tracking appear here after the database update (see People → Guest Directory).")
+
             add_another = st.form_submit_button(f"➕ Save {selected_profile} Guest", type="primary", use_container_width=True)
 
             if add_another:
@@ -1504,10 +1628,13 @@ elif page == "👥 People":
                         "event_type": quick_event,
                         "pax": int(quick_pax)
                     }
+                    if guest_cols_ready:
+                        payload.update({"guest_type": quick_type, "called": bool(quick_called), "whatsapp_sent": bool(quick_wa)})
                     try:
                         with st.spinner("⏳ Saving guest to database..."):
                             insert_row("guests", payload)
-                        st.session_state.last_added_guest = f"{cleaned_name} ({quick_event} - {quick_pax} pax)"
+                        type_note = f", {quick_type}" if quick_type != "Not set" else ""
+                        st.session_state.last_added_guest = f"{cleaned_name} ({quick_event} - {quick_pax} pax{type_note})"
                         st.rerun()
                     except Exception as err:
                         st.error(f"Database error: {err}")
@@ -1533,6 +1660,9 @@ elif page == "👥 People":
             v_col1, v_col2 = st.columns(2)
             v_event = v_col1.selectbox("4️⃣ Event Attendance *", ["Shaadi + Reception", "Shaadi", "Reception"], key="voice_event_type")
             v_pax = v_col2.number_input("5️⃣ Number of People (Pax) *", min_value=1, max_value=50, value=1, step=1, key="voice_pax")
+            v_type = "Not set"
+            if guest_cols_ready:
+                v_type = st.selectbox("6️⃣ Guest Type", GUEST_TYPE_OPTIONS, help=GUEST_TYPE_HELP, key="voice_guest_type")
             
             save_spoken_guest = st.form_submit_button(f"💾 Save {selected_profile} Guest", type="primary", use_container_width=True)
 
@@ -1548,6 +1678,8 @@ elif page == "👥 People":
                         "event_type": v_event,
                         "pax": int(v_pax)
                     }
+                    if guest_cols_ready:
+                        payload["guest_type"] = v_type
                     try:
                         with st.spinner("⏳ Saving voice entry..."):
                             insert_row("guests", payload)
@@ -1565,7 +1697,8 @@ elif page == "👥 People":
     # --- TAB 5: Excel / CSV Upload ---
     with tab5:
         st.markdown("### 📁 Excel / CSV File Upload")
-        st.caption("Upload your spreadsheet containing columns like name, side, city, and phone.")
+        st.caption("Upload your spreadsheet containing columns like name, side, city, and phone. "
+                   "An optional **type** / **relation** column (e.g. Friend, Brother, Cousin) fills the guest type automatically.")
         
         uploaded_file = st.file_uploader("Choose an Excel or CSV file", type=["csv", "xlsx", "xls"])
         
@@ -1593,6 +1726,7 @@ elif page == "👥 People":
                         side_col = next((c for c in ["side", "family side", "category"] if c in upload_df.columns), None)
                         city_col = next((c for c in ["city", "town", "location"] if c in upload_df.columns), None)
                         phone_col = next((c for c in ["phone", "mobile", "contact", "number"] if c in upload_df.columns), None)
+                        type_col = next((c for c in ["guest type", "guest_type", "type", "relation", "relationship"] if c in upload_df.columns), None)
                         
                         if not name_col and len(upload_df.columns) > 0:
                             name_col = upload_df.columns[0]
@@ -1623,6 +1757,8 @@ elif page == "👥 People":
                                         "city": g_city,
                                         "phone": g_phone
                                     }
+                                    if guest_cols_ready and type_col:
+                                        payload["guest_type"] = guess_guest_type(row.get(type_col), GUEST_TYPE_OPTIONS)
                                     try:
                                         insert_row("guests", payload)
                                         success_count += 1
@@ -3516,7 +3652,7 @@ elif page == "⚙️ Backup & Settings":
     st.subheader("🩺 Database health check")
     required_columns = {
         "wedding_functions": ["side", "sort_order", "guests_est", "budget_inr", "event_time"],
-        "guests": ["side", "event_type", "pax", "rsvp", "invite_status"],
+        "guests": ["side", "event_type", "pax", "rsvp", "invite_status", "guest_type", "called", "whatsapp_sent"],
         "rooms": ["side", "hotel", "adults", "children", "room_type", "notes"],
         "budgets": ["side", "notes"],
         "payments": ["side", "category", "total_contract", "notes"],
