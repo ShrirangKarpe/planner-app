@@ -9,6 +9,7 @@ A mobile-friendly starter for planning a 15 February 2027 Maharashtrian wedding.
 - Wedding functions with date, time/muhurat and venue, plus a one-tap **share schedule on WhatsApp**
 - Master checklist with due dates, priorities, overdue badges and a one-click **suggested countdown checklist** (side-aware: Nauvari/mundavlya for the bride, safa for the groom)
 - Guest directory with Bride/Groom/Common views, editable **RSVP**, **invite status**, event and pax (people), plus a **caterer & venue headcount** estimate
+- **Guest types and outreach tracking**: a type per guest (groom's/bride's brother, family, friend, colleague…), 📞 Called and 💬 WhatsApp-sent checkbox columns, KPIs (called, WhatsApp'd, not reached, chase for reply, response rate, avg party size, no usable phone), a "Guests by type" breakdown, and quick-view filters
 - WhatsApp broadcast centre with presets (invitation, RSVP reminder, venue & timings, thank you), safe `{name}` / `{event}` / `{date}` templating, and automatic +91 for 10-digit numbers
 - **Room allocation** with hotel, room type, adults/children, check-in/out and double-booking warnings
 - Budget and payments, with a **Dues & Alerts** tab: what is still owed to each vendor, over/near-budget warnings per category, and spend per expected guest
