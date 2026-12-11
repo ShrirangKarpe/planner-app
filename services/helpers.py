@@ -39,7 +39,7 @@ def whatsapp_number(phone, default_country_code="91"):
     wa.me needs the country code; guests are usually saved as plain 10-digit
     Indian mobiles, so those get the default country code prefixed.
     """
-    digits = re.sub(r"\D", "", str(phone or ""))
+    digits = re.sub(r"\D", "", _clean_text(phone))
     if digits.startswith("00"):
         digits = digits[2:]
     if len(digits) == 11 and digits.startswith("0"):
@@ -442,3 +442,136 @@ def contact_sheet_text(name, rows):
         who = f" ({r['contact_person']})" if r["contact_person"] else ""
         lines.append(f"  • {r['vendor']}{who}: {r['phone'] or 'no number saved'}")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- guests
+
+GUEST_TYPES = ["Not set", "Immediate Family", "Relative", "Family Friend", "Friend",
+               "Colleague", "Neighbour", "VIP / Elder", "Other"]
+
+_TRUE_WORDS = {"true", "t", "yes", "y", "1", "done", "called", "sent"}
+
+
+def to_bool(value):
+    """True/False from DB booleans, 'Yes'/'1' text or numbers; None/NaN/junk -> False."""
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return value.strip().lower() in _TRUE_WORDS
+    try:
+        if value != value:  # NaN
+            return False
+        return bool(value)
+    except (TypeError, ValueError):
+        return False
+
+
+# Checked in order, so "family friend" / "brother's friend" don't fall into a broader group.
+_TYPE_WORDS = [
+    ("Colleague", {"colleague", "colleagues", "coworker", "office", "work", "boss", "manager"}),
+    ("Neighbour", {"neighbour", "neighbours", "neighbor", "neighbors"}),
+    ("Friend", {"friend", "friends", "buddy", "classmate", "roommate"}),
+    ("VIP / Elder", {"vip", "elder", "chief", "guest of honour"}),
+    ("Relative", {"cousin", "cousins"}),
+    ("Immediate Family", {"mother", "father", "mom", "dad", "parent", "parents", "brother", "sister",
+                          "sibling", "siblings", "grandfather", "grandmother", "grandparent",
+                          "grandparents", "son", "daughter", "bhai", "didi", "tai", "dada", "aai", "baba"}),
+    ("Relative", {"uncle", "aunt", "aunty", "relative", "relatives", "family", "mama", "mami",
+                  "kaka", "kaku", "nephew", "niece", "maushi", "atya"}),
+]
+
+
+def _clean_text(value, default=""):
+    """str(value) with None / NaN / pd.NA treated as missing."""
+    if value is None or value is pd.NA:
+        return default
+    try:
+        if value != value:  # NaN
+            return default
+    except (TypeError, ValueError):
+        return default
+    text = str(value).strip()
+    return text if text else default
+
+
+def guess_guest_type(text, options=None):
+    """Map free text (e.g. an Excel 'Relation' cell) onto one of the guest types."""
+    options = list(options or GUEST_TYPES)
+    raw = _clean_text(text)
+    if not raw or raw.lower() in ("nan", "none"):
+        return "Not set"
+    lookup = {o.lower(): o for o in options}
+    if raw.lower() in lookup:
+        return lookup[raw.lower()]
+    words = set(re.findall(r"[a-z]+", raw.lower()))
+    if {"family", "friend"} <= words or {"family", "friends"} <= words:
+        guess = "Family Friend"
+    else:
+        guess = next((label for label, keys in _TYPE_WORDS if words & keys), "Other")
+    return guess if guess in lookup.values() else "Other"
+
+
+def guest_reached(guest):
+    """True once we have contacted this guest: called, WhatsApp'd or invite sent."""
+    invite = _clean_text(guest.get("invite_status")).lower()
+    return (to_bool(guest.get("called")) or to_bool(guest.get("whatsapp_sent"))
+            or invite in ("sent", "card delivered"))
+
+
+def _pct(part, whole):
+    return int(round(100 * part / whole)) if whole else 0
+
+
+def _rsvp_key(guest):
+    key = _clean_text(guest.get("rsvp"), "pending").lower()
+    return key if key in ("yes", "maybe", "no") else "pending"
+
+
+def guest_outreach_stats(guests):
+    """Headline numbers for the guest directory (entries = rows, people = sum of pax)."""
+    guests = list(guests)
+    entries = len(guests)
+    people = sum(to_int(g.get("pax"), 1) for g in guests)
+    called = sum(1 for g in guests if to_bool(g.get("called")))
+    whatsapp = sum(1 for g in guests if to_bool(g.get("whatsapp_sent")))
+    not_reached = [g for g in guests if not guest_reached(g)]
+    # Contacted but still no RSVP: the people to nudge next
+    chase = [g for g in guests if guest_reached(g) and _rsvp_key(g) == "pending"]
+    replied = sum(1 for g in guests if _rsvp_key(g) != "pending")
+    return {
+        "entries": entries,
+        "people": people,
+        "called": called,
+        "called_pct": _pct(called, entries),
+        "whatsapp": whatsapp,
+        "whatsapp_pct": _pct(whatsapp, entries),
+        "not_reached": len(not_reached),
+        "not_reached_people": sum(to_int(g.get("pax"), 1) for g in not_reached),
+        "chase": len(chase),
+        "chase_people": sum(to_int(g.get("pax"), 1) for g in chase),
+        "replied": replied,
+        "response_pct": _pct(replied, entries),
+        "avg_party": round(people / entries, 1) if entries else 0.0,
+        "no_phone": sum(1 for g in guests if not whatsapp_number(g.get("phone"))),
+    }
+
+
+def guest_type_breakdown(guests, order=None):
+    """One row per guest type present: entries, people, share of people and RSVP split (people)."""
+    order = list(order or GUEST_TYPES)
+    lookup = {o.lower(): o for o in order}
+    buckets = {}
+    for g in guests:
+        raw = _clean_text(g.get("guest_type"))
+        label = lookup.get(raw.lower(), "Other" if raw else "Not set")
+        row = buckets.setdefault(label, {"type": label, "entries": 0, "people": 0,
+                                         "yes": 0, "maybe": 0, "pending": 0, "no": 0})
+        pax = to_int(g.get("pax"), 1)
+        row["entries"] += 1
+        row["people"] += pax
+        row[_rsvp_key(g)] += pax
+    total_people = sum(r["people"] for r in buckets.values())
+    rows = sorted(buckets.values(), key=lambda r: (-r["people"], order.index(r["type"]) if r["type"] in order else 99))
+    for r in rows:
+        r["share_pct"] = _pct(r["people"], total_people)
+    return rows
