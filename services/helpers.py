@@ -575,3 +575,74 @@ def guest_type_breakdown(guests, order=None):
     for r in rows:
         r["share_pct"] = _pct(r["people"], total_people)
     return rows
+
+
+# ---------------------------------------------------------------- broadcast
+
+MEDIA_TYPES = {
+    "pdf": "application/pdf",
+    "mp4": "video/mp4",
+    "mov": "video/quicktime",
+    "webm": "video/webm",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+}
+
+
+def is_http_url(text):
+    """True for a usable http(s) link such as a Drive / YouTube / Supabase URL."""
+    text = _clean_text(text)
+    return bool(re.match(r"^https?://[^\s/]+\.[^\s/]+", text, re.IGNORECASE)) and " " not in text
+
+
+def safe_filename(name, max_len=80):
+    """URL-safe storage name that keeps the extension (spaces become dashes)."""
+    base = _clean_text(name).replace("\\", "/").split("/")[-1]
+    stem, dot, ext = base.rpartition(".")
+    if not dot:
+        stem, ext = base, ""
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-._") or "file"
+    ext = re.sub(r"[^A-Za-z0-9]", "", ext).lower()
+    stem = stem[: max(1, max_len - len(ext) - 1)]
+    return f"{stem}.{ext}" if ext else stem
+
+
+def human_size(num_bytes):
+    """12345678 -> '11.8 MB'."""
+    size = float(to_int(num_bytes, 0))
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{int(size)} B" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+
+
+def with_attachment(message, url, label=""):
+    """Append a tap-to-open file link to a WhatsApp message (links can't carry files)."""
+    message = _clean_text(message)
+    url = _clean_text(url)
+    if not is_http_url(url):
+        return message
+    label = _clean_text(label)
+    line = f"📎 {label}: {url}" if label else f"📎 {url}"
+    return f"{message}\n\n{line}" if message else line
+
+
+def guests_to_vcf(guests, org="Wedding Guests"):
+    """vCard file text for guests with a usable number, to import into a phone
+    so a native WhatsApp Broadcast list can be built from them."""
+    def esc(value):
+        return (str(value).replace("\\", "\\\\").replace(",", "\\,")
+                .replace(";", "\\;").replace("\n", " ").strip())
+
+    cards = []
+    for g in guests:
+        number = whatsapp_number(g.get("phone"))
+        name = _clean_text(g.get("name"))
+        if not number or not name:
+            continue
+        cards.append("\r\n".join([
+            "BEGIN:VCARD", "VERSION:3.0", f"FN:{esc(name)}", f"N:{esc(name)};;;;",
+            f"ORG:{esc(org)}", f"TEL;TYPE=CELL:+{number}", "END:VCARD",
+        ]))
+    return "\r\n".join(cards) + ("\r\n" if cards else "")
