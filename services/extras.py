@@ -51,25 +51,51 @@ def render_attire(*, rows_loader, insert_row, update_row, delete_row, is_configu
         return
 
     events = list(event_names) or ["Haldi", "Sangeet", "Shaadi", "Reception"]
+    st.markdown("**➕ Add an event outfit** — pick the event and person once, then list every item "
+                "(outfit, accessories, footwear…) in the table. Use the last empty row to add more.")
+    blank = pd.DataFrame({"Item": pd.Series(dtype="str"), "Type": pd.Series(dtype="str"),
+                          "Status": pd.Series(dtype="str"), "Cost (₹)": pd.Series(dtype="float"),
+                          "Shop / Tailor": pd.Series(dtype="str"), "Notes": pd.Series(dtype="str")})
     with st.form("attire_form", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
+        c1, c2 = st.columns(2)
         event = c1.selectbox("Event", events + ["Other"])
         person = c2.text_input("For (person)", placeholder="Bride, Groom, Mom, Sister…")
-        category = c3.selectbox("Type", ATTIRE_CATEGORY)
-        c4, c5, c6 = st.columns(3)
-        item = c4.text_input("Item *", placeholder="e.g., Nauvari saree")
-        status = c5.selectbox("Status", ATTIRE_STATUS, index=1)
-        budget = c6.number_input("Cost / budget (₹)", min_value=0.0, step=500.0)
-        c7, c8 = st.columns(2)
-        shop = c7.text_input("Shop / Tailor", placeholder="Where to buy / who is stitching")
-        notes = c8.text_input("Notes")
-        if st.form_submit_button("➕ Add item") and item.strip() and is_configured():
-            insert_row("attire", {
-                "wedding_id": wedding_id, "side": _target_side(side),
-                "event": event, "person": person.strip(), "category": category, "item": item.strip(),
-                "status": status, "budget": budget, "shop": shop.strip(), "notes": notes.strip(),
+        new_items = st.data_editor(
+            blank, num_rows="dynamic", hide_index=True, use_container_width=True, key="attire_new_items",
+            column_config={
+                "Item": st.column_config.TextColumn(required=True),
+                "Type": st.column_config.SelectboxColumn(options=ATTIRE_CATEGORY, default="Attire"),
+                "Status": st.column_config.SelectboxColumn(options=ATTIRE_STATUS, default="Need to buy"),
+                "Cost (₹)": st.column_config.NumberColumn(min_value=0, step=500, default=0),
             })
+        submitted = st.form_submit_button("➕ Save all items")
+    if submitted and is_configured():
+        saved, failed = 0, None
+        for _, r in new_items.iterrows():
+            name = str(r["Item"] or "").strip()
+            if not name or name == "nan":
+                continue
+            try:
+                insert_row("attire", {
+                    "wedding_id": wedding_id, "side": _target_side(side), "event": event,
+                    "person": person.strip(), "category": r["Type"] if isinstance(r["Type"], str) else "Attire",
+                    "item": name, "status": r["Status"] if isinstance(r["Status"], str) else "Need to buy",
+                    "budget": float(r["Cost (₹)"]) if pd.notna(r["Cost (₹)"]) else 0,
+                    "shop": str(r["Shop / Tailor"] or "").replace("nan", "").strip(),
+                    "notes": str(r["Notes"] or "").replace("nan", "").strip(),
+                })
+                saved += 1
+            except Exception as err:
+                failed = err
+                break
+        if failed:
+            st.error(f"Could not save: {getattr(failed, 'message', None) or failed}")
+            st.info("Re-run the latest `database/schema.sql` in the Supabase SQL Editor "
+                    "(it adds any missing columns and refreshes the API cache), then try again.")
+        elif saved:
             st.rerun()
+        else:
+            st.warning("Add at least one item name before saving.")
 
     if not rows:
         st.info("No attire added yet. Add your first item above.")
@@ -106,6 +132,19 @@ def render_attire(*, rows_loader, insert_row, update_row, delete_row, is_configu
     by_event["Cost"] = by_event["Cost"].map(_money)
     with st.expander("📊 Readiness by event", expanded=True):
         st.dataframe(by_event.rename(columns={"event": "Event"}), hide_index=True, use_container_width=True)
+
+    icons = {"Have it": "✅", "Bought": "✅", "Ordered / Stitching": "🧵", "Need to buy": "🛍️"}
+    st.markdown("#### 🗂️ Event cards")
+    for ev, grp in df.groupby("event", sort=False):
+        ready_n = int(grp["status"].isin(["Have it", "Bought"]).sum())
+        with st.container(border=True):
+            st.markdown(f"**{ev}** — {ready_n}/{len(grp)} ready • {_money(grp['budget'].sum())}")
+            for person, pg in grp.groupby(grp["person"].replace("", "Everyone"), sort=False):
+                st.caption(f"👤 {person}")
+                st.markdown("\n".join(
+                    f"- {icons[r.status]} {r.item} *({r.category}, {r.status})*"
+                    + (f" — {_money(r.budget)}" if r.budget else "") + (f" • {r.shop}" if r.shop else "")
+                    for r in pg.itertuples()))
 
     f1, f2, f3 = st.columns(3)
     ev_f = f1.multiselect("Event", sorted(df["event"].unique()), key="attire_f_event")
