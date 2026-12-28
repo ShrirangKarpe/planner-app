@@ -8,7 +8,10 @@ from services.helpers import (
     tables_to_excel_bytes, to_int, vendor_balances, budget_health, tasks_by_owner,
     owner_task_text, daily_digest_text, vendor_contact_rows, contact_sheet_text,
     GUEST_TYPES, to_bool, guess_guest_type, guest_reached, guest_outreach_stats, guest_type_breakdown,
+    is_http_url, with_attachment, guests_to_vcf, human_size, MEDIA_TYPES,
 )
+from services.extras import render_attire, render_lifafa
+from services.media import upload_media, list_media, MAX_UPLOAD_MB, media_extensions
 import html as _html
 import hmac
 import re
@@ -1054,12 +1057,13 @@ elif page == "📅 Plan":
 elif page == "👥 People":
     page_header("👥 People", "Guest list, RSVPs, invitations and room allocation")
     
-    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab_lifafa = st.tabs([
         "📊 Guest Directory", 
         "🏨 Room Allocations", 
         "⚡ Quick Add",
         "🎙️ Step-by-Step Voice Assistant",
-        "📁 Excel / CSV Upload"
+        "📁 Excel / CSV Upload",
+        "🧧 Lifafa Khatabook"
     ])
     
     # 1. Fetch raw data reliably from Supabase (scoped to the logged-in side)
@@ -1378,14 +1382,139 @@ elif page == "👥 People":
                 )
                 wedding_date_text = wd.strftime("%d %B %Y")
 
-                with st.expander(f"🚀 View Broadcast Queue ({len(grid_df)} Filtered Guests)", expanded=True):
+                # --- Who to message: everyone in the current filter, or hand-picked guests ---
+                st.markdown("#### 👥 Who to message")
+                guest_pool = df_guests[df_guests["id"].notna() & df_guests["phone"].map(lambda p: bool(whatsapp_number(p)))]
+                guest_pool = guest_pool.sort_values("name", key=lambda s: s.str.lower())
+                pool_ids = [str(i) for i in guest_pool["id"]]
+                pool_id_set = set(pool_ids)
+                filtered_pool_ids = [str(i) for i in grid_df["id"] if str(i) in pool_id_set]
+                # Re-assigning keeps the picks alive while the picker is hidden (and drops deleted guests)
+                st.session_state["broadcast_picked"] = [i for i in st.session_state.get("broadcast_picked", []) if i in pool_id_set]
+
+                def _set_picked_guests(ids):
+                    st.session_state["broadcast_picked"] = list(ids)
+
+                pick_mode = st.radio(
+                    "Send to", ["All filtered guests", "Pick specific guests"], horizontal=True,
+                    key="broadcast_mode", label_visibility="collapsed",
+                ) == "Pick specific guests"
+
+                if pick_mode:
+                    pick_labels = {
+                        str(r["id"]): f"{r['name']} · {r['phone']}" + (f" · {r['guest_type']}" if guest_cols_ready else "")
+                        for _, r in guest_pool.iterrows()
+                    }
+                    st.multiselect(
+                        "Search and pick guests", pool_ids, key="broadcast_picked",
+                        format_func=lambda i: pick_labels.get(i, i),
+                        placeholder="Type a name to pick guests (only guests with a valid phone number are listed)",
+                    )
+                    pick_c1, pick_c2 = st.columns(2)
+                    pick_c1.button(f"➕ Pick all {len(filtered_pool_ids)} filtered guests", key="broadcast_pick_filtered",
+                                   on_click=_set_picked_guests, args=(filtered_pool_ids,), disabled=not filtered_pool_ids,
+                                   use_container_width=True, help="Uses the filters above, then you can add or remove people.")
+                    pick_c2.button("🧹 Clear picks", key="broadcast_clear_picks", on_click=_set_picked_guests, args=([],),
+                                   disabled=not st.session_state["broadcast_picked"], use_container_width=True)
+                    recipients_df = guest_pool[guest_pool["id"].astype(str).isin(st.session_state["broadcast_picked"])]
+                else:
+                    recipients_df = grid_df
+                recipients_people = int(recipients_df["pax"].sum()) if len(recipients_df) else 0
+                st.caption(f"Sending to **{len(recipients_df)}** guest entr{'y' if len(recipients_df) == 1 else 'ies'} "
+                           f"({recipients_people} people)" + ("" if pick_mode else " — change the filters above to change this list."))
+
+                # --- Attachment: WhatsApp links can't carry files, so the file goes in as a link ---
+                st.markdown("#### 📎 Attach a PDF / video / image")
+                st.caption("WhatsApp links can only carry text, so the file is added to each message as a tap-to-open link. "
+                           "Anyone with the link can open it.")
+                attach_mode = st.radio(
+                    "Attachment", ["None", "⬆️ Upload a file", "📂 Earlier upload", "🔗 Paste a link"], horizontal=True,
+                    key="broadcast_attach_mode", label_visibility="collapsed",
+                )
+                attach_url, attach_label = "", ""
+
+                def _nice_label(file_name):
+                    return re.sub(r"[-_]+", " ", str(file_name).rsplit(".", 1)[0]).strip()
+
+                if attach_mode == "⬆️ Upload a file":
+                    up_file = st.file_uploader(f"PDF, video or image (up to {MAX_UPLOAD_MB} MB)", type=media_extensions(),
+                                               key="broadcast_upload")
+                    if up_file is not None:
+                        st.caption(f"{up_file.name} · {human_size(up_file.size)}")
+                        if up_file.size > MAX_UPLOAD_MB * 1024 * 1024:
+                            st.error(f"This file is larger than {MAX_UPLOAD_MB} MB. Upload it to Google Drive / YouTube (unlisted) "
+                                     "and use **🔗 Paste a link** instead.")
+                        elif st.button("⬆️ Upload & create link", key="broadcast_upload_btn"):
+                            if is_configured():
+                                try:
+                                    with st.spinner("⏳ Uploading file..."):
+                                        st.session_state["broadcast_attachment"] = upload_media(up_file.getvalue(), up_file.name)
+                                    st.success("Uploaded! The link is now added to every message below.")
+                                except Exception as err:
+                                    st.error(f"Could not upload: {err}. Re-run the latest database/schema.sql in Supabase "
+                                             "(it creates the file bucket), or use **🔗 Paste a link**.")
+                    uploaded_media = st.session_state.get("broadcast_attachment")
+                    if uploaded_media:
+                        attach_url, attach_label = uploaded_media["url"], _nice_label(uploaded_media["name"])
+                        st.caption(f"📎 Attached: **{uploaded_media['name']}**")
+                elif attach_mode == "📂 Earlier upload":
+                    try:
+                        media_files = list_media()
+                    except Exception:
+                        media_files = None
+                    if media_files is None:
+                        st.warning("Could not read the file bucket. Re-run the latest database/schema.sql in Supabase, "
+                                   "or use **🔗 Paste a link**.")
+                    elif not media_files:
+                        st.info("Nothing uploaded yet. Use **⬆️ Upload a file** first.")
+                    else:
+                        by_path = {m["path"]: m for m in media_files}
+                        chosen_path = st.selectbox("Choose a file", list(by_path), key="broadcast_media_pick",
+                                                   format_func=lambda p: by_path[p]["name"])
+                        attach_url, attach_label = by_path[chosen_path]["url"], _nice_label(by_path[chosen_path]["name"])
+                elif attach_mode == "🔗 Paste a link":
+                    link_text = st.text_input("File link", key="broadcast_link", placeholder="https://drive.google.com/… or https://youtu.be/…",
+                                              help="Google Drive: Share → Anyone with the link. YouTube: upload as Unlisted. Best for videos over 50 MB.")
+                    attach_label = st.text_input("Label (optional)", key="broadcast_link_label", placeholder="e.g. Invitation video").strip()
+                    if link_text.strip() and not is_http_url(link_text):
+                        st.warning("That doesn't look like a link. It must start with http:// or https://")
+                    else:
+                        attach_url = link_text.strip()
+
+                def _broadcast_message(guest_row):
+                    text = render_template(
+                        custom_msg_template,
+                        name=guest_row["name"],
+                        event=guest_row.get("event_type", "wedding"),
+                        date=wedding_date_text,
+                    )
+                    return with_attachment(text, attach_url, attach_label)
+
+                if len(recipients_df) > 0:
+                    st.text_area("👁️ Preview (first guest in the list)", _broadcast_message(recipients_df.iloc[0]),
+                                 height=170, disabled=True)
+
+                with st.expander("📇 Want to send the real file (not a link)? Use a WhatsApp Broadcast list"):
+                    st.markdown(
+                        "WhatsApp doesn't let any app create a Broadcast list for you, but you can do it in 2 minutes:\n"
+                        "1. Download the contacts file below and open it on your phone → **Add all contacts**.\n"
+                        "2. WhatsApp → **Chats → ⋮ / New broadcast** → tick the guests (up to 256 per list).\n"
+                        "3. Attach the PDF / video once and send.\n\n"
+                        "Guests only receive broadcasts if they have saved *your* number."
+                    )
+                    vcf_text = guests_to_vcf(recipients_df.to_dict("records"))
+                    st.download_button(f"📇 Download {vcf_text.count('BEGIN:VCARD')} contact(s) (.vcf)", data=vcf_text.encode("utf-8"),
+                                       file_name="wedding-guests.vcf", mime="text/vcard", key="broadcast_vcf",
+                                       disabled=not vcf_text)
+
+                with st.expander(f"🚀 View Broadcast Queue ({len(recipients_df)} guest{'s' if len(recipients_df) != 1 else ''})", expanded=True):
                     valid_broadcast_count = 0
                     invalid_numbers = []
                     wa_unsent_ids = []
                     if guest_cols_ready:
                         st.caption("✅ = already marked as WhatsApp sent. Send the messages, then use "
                                    "**Mark … as WhatsApp sent** below the list (or tick the box in the table).")
-                    for _, row in grid_df.iterrows():
+                    for _, row in recipients_df.iterrows():
                         wa_number = whatsapp_number(row.get("phone", ""))
                         if not wa_number:
                             if str(row.get("phone", "")).strip():
@@ -1395,12 +1524,7 @@ elif page == "👥 People":
                         already_sent = guest_cols_ready and to_bool(row.get("whatsapp_sent"))
                         if guest_cols_ready and not already_sent and pd.notna(row.get("id")):
                             wa_unsent_ids.append(row["id"])
-                        formatted_msg = render_template(
-                            custom_msg_template,
-                            name=row["name"],
-                            event=row.get("event_type", "wedding"),
-                            date=wedding_date_text,
-                        )
+                        formatted_msg = _broadcast_message(row)
                         wa_url = f"https://wa.me/{wa_number}?text={urllib.parse.quote(formatted_msg)}"
 
                         b_cols = st.columns([3, 2, 2, 2])
@@ -1410,12 +1534,13 @@ elif page == "👥 People":
                         b_cols[3].markdown(f"[{'🔁 Send again' if already_sent else '💬 Send WhatsApp'}]({wa_url})", unsafe_allow_html=True)
 
                     if valid_broadcast_count == 0:
-                        st.info("None of the filtered guests have valid phone numbers entered. Add phone numbers via Quick Edit or Quick Add to enable broadcasting.")
+                        st.info("No guests to message yet. " + ("Pick guests above." if pick_mode else
+                                "None of the filtered guests have valid phone numbers entered. Add phone numbers via Quick Edit or Quick Add to enable broadcasting."))
                     if invalid_numbers:
                         st.warning(f"📵 {len(invalid_numbers)} guest(s) have phone numbers that don't look valid: " + ", ".join(invalid_numbers[:10]) + ("…" if len(invalid_numbers) > 10 else ""))
 
-                if guest_cols_ready and len(grid_df) > 0:
-                    if st.button(f"✅ Mark {len(wa_unsent_ids)} filtered guest(s) as WhatsApp sent", key="mark_wa_sent", disabled=not wa_unsent_ids,
+                if guest_cols_ready and len(recipients_df) > 0:
+                    if st.button(f"✅ Mark {len(wa_unsent_ids)} {'picked' if pick_mode else 'filtered'} guest(s) as WhatsApp sent", key="mark_wa_sent", disabled=not wa_unsent_ids,
                                  help="Only guests with a valid phone number who are not already marked."):
                         if is_configured():
                             try:
@@ -1772,6 +1897,15 @@ elif page == "👥 People":
                             st.rerun()
             except Exception as e:
                 st.error(f"⚠️ Could not read the uploaded file. Error details: {e}")
+
+    with tab_lifafa:
+        render_lifafa(
+            rows_loader=lambda: filter_by_side(list_rows("lifafa", st.session_state.wedding_id, limit=2000)),
+            insert_row=insert_row, update_row=update_row, delete_row=delete_row, is_configured=is_configured,
+            side=st.session_state.get("selected_side", "both"),
+            event_names=[f.get("name") for f in filter_by_side(safe_rows("wedding_functions", 100)) if f.get("name")],
+            wedding_id=st.session_state.wedding_id,
+        )
 # ---------- Money ----------
 elif page == "💰 Money":
     page_header("💰 Money", "Budget ledger, vendor payments, dues and alerts")
@@ -2474,8 +2608,17 @@ elif page == "💍 Personal Prep":
         tab_list = ["👨 Groom", "💎 Jewellery", "💆 Grooming"]
     else:
         tab_list = ["👨 Groom", "👰 Bride", "💎 Jewellery", "💆 Grooming"]
-        
+    tab_list.append("👗 Attire & Accessories")
+
     tabs = st.tabs(tab_list)
+    with tabs[-1]:
+        render_attire(
+            rows_loader=lambda: filter_by_side(list_rows("attire", st.session_state.wedding_id, limit=2000)),
+            insert_row=insert_row, update_row=update_row, delete_row=delete_row, is_configured=is_configured,
+            side=current_side_val,
+            event_names=[f.get("name") for f in filter_by_side(safe_rows("wedding_functions", 100)) if f.get("name")],
+            wedding_id=st.session_state.wedding_id,
+        )
     
     # Map tabs correctly based on active list
     if current_side_val == "bride":
@@ -3624,7 +3767,7 @@ elif page == "⚙️ Backup & Settings":
     backup_tables = {
         "Functions": "wedding_functions", "Checklist": "tasks", "Guests": "guests", "Rooms": "rooms",
         "Budget": "budgets", "Payments": "payments", "Vendors": "vendors", "Jewellery": "jewellery",
-        "Grooming": "grooming", "Rituals": "rituals", "Guruji": "guruji", "Logistics": "logistics",
+        "Grooming": "grooming", "Attire": "attire", "Lifafa": "lifafa", "Rituals": "rituals", "Guruji": "guruji", "Logistics": "logistics",
         "Photography & Info": "photography",
     }
     if not is_configured():
@@ -3676,6 +3819,12 @@ elif page == "⚙️ Backup & Settings":
                 st.write(f"- `{table}`: {', '.join(missing)}")
             st.info("Open the Supabase **SQL Editor**, paste the contents of `database/schema.sql` and run it. "
                     "It is safe to run more than once. Then click **Re-check database**.")
+        try:
+            list_media(1)
+            st.success("✅ WhatsApp file sharing is ready (upload a PDF / video in People → Broadcast).")
+        except Exception:
+            st.info("📎 Uploading PDFs / videos for WhatsApp broadcasts isn't set up yet. Run the latest `database/schema.sql` "
+                    "(it creates the file bucket). Pasting a Drive / YouTube link works without it.")
 
     st.markdown("---")
     st.subheader("🔐 Security")
