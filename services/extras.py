@@ -289,3 +289,180 @@ def render_lifafa(*, rows_loader, insert_row, update_row, delete_row, is_configu
     d1.download_button("⬇️ Download Excel", _xlsx(export, "Lifafa"), "lifafa_khatabook.xlsx", key="lifafa_dl_xlsx")
     d2.download_button("⬇️ Download CSV", export.to_csv(index=False).encode("utf-8-sig"),
                        "lifafa_khatabook.csv", "text/csv", key="lifafa_dl_csv")
+
+
+CUE_KINDS = ["Entry song", "Song", "Run of show", "Hair & makeup", "Must-have shot", "To carry", "Who does what", "Other"]
+_ATTIRE_ICON = {"Have it": "✅", "Bought": "✅", "Ordered / Stitching": "🧵", "Need to buy": "🛍️"}
+
+
+def _time_key(value):
+    """Sort key for free-text times like '6:30 PM', '18:30' or '07.15'; blanks sort last."""
+    text = str(value or "").strip()
+    if not text:
+        return 9999
+    for fmt in ("%I:%M %p", "%I:%M%p", "%I %p", "%H:%M", "%H.%M", "%I.%M %p"):
+        try:
+            parsed = pd.to_datetime(text.upper(), format=fmt)
+            return parsed.hour * 60 + parsed.minute
+        except (ValueError, TypeError):
+            continue
+    return 9998
+
+
+def build_event_brief_text(event, info, attire_rows, cue_rows):
+    """Plain-text, print/WhatsApp friendly one-pager for an event."""
+    lines = [f"EVENT BRIEF — {event}"]
+    meta = " | ".join(str(v) for v in (info.get("event_date"), info.get("event_time"), info.get("venue")) if v)
+    if meta:
+        lines.append(meta)
+    lines.append("")
+    if attire_rows:
+        lines.append("ATTIRE & ACCESSORIES")
+        people = {}
+        for r in attire_rows:
+            people.setdefault(r.get("person") or "Everyone", []).append(r)
+        for person, items in people.items():
+            lines.append(f"  {person}:")
+            for r in items:
+                lines.append(f"   - [{r.get('status', '')}] {r.get('item', '')} ({r.get('category', '')})")
+        lines.append("")
+    by_kind = {}
+    for c in sorted(cue_rows, key=lambda c: _time_key(c.get("time_slot"))):
+        by_kind.setdefault(c.get("kind") or "Other", []).append(c)
+    for kind in CUE_KINDS:
+        if kind not in by_kind:
+            continue
+        lines.append(kind.upper())
+        for c in by_kind[kind]:
+            when = " ".join(x for x in (c.get("time_slot"), f"(cue {c['cue']})" if c.get("cue") else "") if x)
+            who = f" — {c['person']}" if c.get("person") else ""
+            note = f" · {c['notes']}" if c.get("notes") else ""
+            lines.append(f"  - {when + ': ' if when else ''}{c.get('title', '')}{who}{note}")
+        lines.append("")
+    return "\n".join(lines).strip() + "\n"
+
+
+def render_event_brief(*, functions, attire_loader, cues_loader, insert_row, update_row, delete_row,
+                       is_configured, side, wedding_id):
+    st.markdown("### 🎯 Event Brief — everything for one event at a glance")
+    st.caption("Attire & accessories come from **Personal Prep → Attire** automatically (matched by event name). "
+               "Add entry songs, timings and other details below.")
+    try:
+        attire_all = attire_loader() if is_configured() else []
+    except Exception as err:
+        _table_missing("attire", err)
+        attire_all = []
+    try:
+        cues_all = cues_loader() if is_configured() else []
+    except Exception as err:
+        _table_missing("event_cues", err)
+        return
+
+    names = [f.get("name") for f in functions if f.get("name")]
+    for src in (attire_all, cues_all):
+        names += [r.get("event") for r in src if r.get("event") and r.get("event") not in names]
+    if not names:
+        st.info("Add a wedding function in **Plan → Wedding Functions** (or an attire item) to start an event brief.")
+        return
+    event = st.selectbox("Event", names, key="brief_event")
+    info = next((f for f in functions if f.get("name") == event), {})
+    attire = [r for r in attire_all if (r.get("event") or "") == event]
+    cues = [r for r in cues_all if (r.get("event") or "") == event]
+
+    meta = [str(info[k])[:10] if k == "event_date" else str(info[k]) for k in ("event_date", "event_time", "venue") if info.get(k)]
+    if meta:
+        st.markdown("📅 " + "  •  ".join(meta))
+    ready = sum(1 for r in attire if r.get("status") in ("Have it", "Bought"))
+    songs = [c for c in cues if c.get("kind") == "Entry song"]
+    k = st.columns(4)
+    k[0].metric("👗 Attire ready", f"{ready}/{len(attire)}" if attire else "—")
+    k[1].metric("🛍️ Still to buy", sum(1 for r in attire if r.get("status") == "Need to buy"))
+    k[2].metric("🎵 Entry songs", len(songs))
+    k[3].metric("📝 Other details", len(cues) - len(songs))
+
+    left, right = st.columns(2)
+    with left:
+        with st.container(border=True):
+            st.markdown("**👗 Attire & Accessories**")
+            if not attire:
+                st.caption("Nothing yet — add items in Personal Prep → 👗 Attire & Accessories using this event name.")
+            people = {}
+            for r in attire:
+                people.setdefault(r.get("person") or "Everyone", []).append(r)
+            for person, items in people.items():
+                st.caption(f"👤 {person}")
+                st.markdown("\n".join(
+                    f"- {_ATTIRE_ICON.get(r.get('status'), '🛍️')} {r.get('item', '')} *({r.get('category', '')})*"
+                    + (f" • {r['shop']}" if r.get("shop") else "") for r in items))
+    with right:
+        with st.container(border=True):
+            st.markdown("**🎵 Entry Song**")
+            if not songs:
+                st.caption("No entry song added yet.")
+            for c in sorted(songs, key=lambda c: _time_key(c.get("time_slot"))):
+                st.markdown(f"- **{c.get('title', '')}**" + (f" — {c['person']}" if c.get("person") else "")
+                            + (f" • 🕒 {c['time_slot']}" if c.get("time_slot") else "")
+                            + (f" • ▶️ start at {c['cue']}" if c.get("cue") else "")
+                            + (f"  \n  {c['notes']}" if c.get("notes") else ""))
+    others = [c for c in cues if c.get("kind") != "Entry song"]
+    if others:
+        with st.container(border=True):
+            st.markdown("**📋 Run of show & other details**")
+            for kind in CUE_KINDS:
+                group = sorted((c for c in others if (c.get("kind") or "Other") == kind),
+                               key=lambda c: _time_key(c.get("time_slot")))
+                if not group:
+                    continue
+                st.caption(kind)
+                st.markdown("\n".join(
+                    f"- {'☑️' if c.get('done') else '⬜'} "
+                    + (f"**{c['time_slot']}** " if c.get("time_slot") else "") + f"{c.get('title', '')}"
+                    + (f" — {c['person']}" if c.get("person") else "") + (f" • {c['notes']}" if c.get("notes") else "")
+                    for c in group))
+
+    with st.expander("➕ Add entry song / detail for this event", expanded=not cues):
+        with st.form("brief_form", clear_on_submit=True):
+            c1, c2 = st.columns(2)
+            kind = c1.selectbox("What is it?", CUE_KINDS)
+            title = c2.text_input("Title *", placeholder="Song name / 'Mehendi artist arrives' / 'Carry safety pins'")
+            c3, c4, c5 = st.columns(3)
+            time_slot = c3.text_input("Time", placeholder="e.g., 6:30 PM")
+            cue = c4.text_input("Song start / cue (mm:ss)", placeholder="e.g., 1:15")
+            person = c5.text_input("Who", placeholder="Groom, Bride, DJ…")
+            notes = st.text_input("Notes")
+            if st.form_submit_button("➕ Add") and title.strip() and is_configured():
+                try:
+                    insert_row("event_cues", {
+                        "wedding_id": wedding_id, "side": _target_side(side), "event": event, "kind": kind,
+                        "title": title.strip(), "time_slot": time_slot.strip(), "cue": cue.strip(),
+                        "person": person.strip(), "notes": notes.strip(), "done": False,
+                    })
+                    st.rerun()
+                except Exception as err:
+                    st.error(f"Could not save: {getattr(err, 'message', None) or err}")
+
+    if cues:
+        with st.expander("✏️ Edit / delete details", expanded=False):
+            ordered = sorted(cues, key=lambda c: _time_key(c.get("time_slot")))
+            grid = pd.DataFrame([{
+                "Kind": c.get("kind") or "Other", "Title": c.get("title") or "", "Time": c.get("time_slot") or "",
+                "Cue (mm:ss)": c.get("cue") or "", "Who": c.get("person") or "", "Notes": c.get("notes") or "",
+                "Done": bool(c.get("done")), "Delete": False} for c in ordered])
+            edited = st.data_editor(grid, hide_index=True, use_container_width=True, key=f"brief_editor_{event}",
+                                    column_config={"Kind": st.column_config.SelectboxColumn(options=CUE_KINDS)})
+            if st.button("💾 Save changes", key="brief_save"):
+                for pos in range(len(grid)):
+                    new, old = edited.iloc[pos], grid.iloc[pos]
+                    if new["Delete"]:
+                        delete_row("event_cues", ordered[pos]["id"])
+                    elif not new.equals(old):
+                        update_row("event_cues", ordered[pos]["id"], {
+                            "kind": new["Kind"], "title": new["Title"], "time_slot": new["Time"],
+                            "cue": new["Cue (mm:ss)"], "person": new["Who"], "notes": new["Notes"],
+                            "done": bool(new["Done"])})
+                st.success("Updated.")
+                st.rerun()
+
+    st.download_button("⬇️ Download this event's brief (text)",
+                       build_event_brief_text(event, info, attire, cues).encode("utf-8"),
+                       f"event_brief_{event.replace(' ', '_').lower()}.txt", "text/plain", key="brief_dl")
