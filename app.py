@@ -10,7 +10,7 @@ from services.helpers import (
     GUEST_TYPES, to_bool, guess_guest_type, guest_reached, guest_outreach_stats, guest_type_breakdown,
     is_http_url, with_attachment, guests_to_vcf, human_size, MEDIA_TYPES,
 )
-from services.extras import render_attire, render_lifafa
+from services.extras import render_attire, render_lifafa, render_event_brief
 from services.media import upload_media, list_media, MAX_UPLOAD_MB, media_extensions
 import html as _html
 import hmac
@@ -668,7 +668,18 @@ if page == "🏠 Home":
 # ---------- Plan ----------
 elif page == "📅 Plan":
     page_header("📅 Plan", "Wedding functions, schedule and the master checklist")
-    tab1, tab2 = st.tabs(["Wedding Functions", "Master Checklist"])
+    plan_tab_names = ["Wedding Functions", "Master Checklist"] + ([] if IS_PUBLIC else ["🎯 Event Brief"])
+    _plan_tabs = st.tabs(plan_tab_names)
+    tab1, tab2 = _plan_tabs[0], _plan_tabs[1]
+    if not IS_PUBLIC:
+        with _plan_tabs[2]:
+            render_event_brief(
+                functions=filter_by_side(safe_rows("wedding_functions", 100)),
+                attire_loader=lambda: filter_by_side(list_rows("attire", st.session_state.wedding_id, limit=2000)),
+                cues_loader=lambda: filter_by_side(list_rows("event_cues", st.session_state.wedding_id, limit=2000)),
+                insert_row=insert_row, update_row=update_row, delete_row=delete_row, is_configured=is_configured,
+                side=st.session_state.get("selected_side", "both"), wedding_id=st.session_state.wedding_id,
+            )
 
     with tab1:
         st.markdown("""
@@ -3767,7 +3778,7 @@ elif page == "⚙️ Backup & Settings":
     backup_tables = {
         "Functions": "wedding_functions", "Checklist": "tasks", "Guests": "guests", "Rooms": "rooms",
         "Budget": "budgets", "Payments": "payments", "Vendors": "vendors", "Jewellery": "jewellery",
-        "Grooming": "grooming", "Attire": "attire", "Lifafa": "lifafa", "Rituals": "rituals", "Guruji": "guruji", "Logistics": "logistics",
+        "Grooming": "grooming", "Attire": "attire", "Event Brief": "event_cues", "Lifafa": "lifafa", "Rituals": "rituals", "Guruji": "guruji", "Logistics": "logistics",
         "Photography & Info": "photography",
     }
     if not is_configured():
