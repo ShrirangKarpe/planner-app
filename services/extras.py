@@ -41,6 +41,29 @@ def _target_side(side):
     return side if side in ("bride", "groom") else "common"
 
 
+def _canon(name):
+    """Event key ignoring case and extra spaces, so 'Haldi', 'haldi ' and 'HALDI' are one event."""
+    return " ".join(str(name or "").split()).casefold()
+
+
+def _dedupe_events(*groups):
+    """Unique event display names (first spelling wins), preserving order."""
+    seen, out = set(), []
+    for group in groups:
+        for name in group:
+            key = _canon(name)
+            if key and key not in seen:
+                seen.add(key)
+                out.append(" ".join(str(name).split()))
+    return out
+
+
+def _unify_events(series, known):
+    """Map each event value to the display spelling in `known` (or a tidied version of itself)."""
+    lookup = {_canon(n): n for n in known}
+    return series.map(lambda v: lookup.get(_canon(v)) or " ".join(str(v or "").split()))
+
+
 def render_attire(*, rows_loader, insert_row, update_row, delete_row, is_configured, side, event_names, wedding_id):
     st.markdown("### 👗 Attire & Accessories")
     st.caption("Plan what each person wears for every event, and track what you already have vs. what still needs buying.")
@@ -50,7 +73,7 @@ def render_attire(*, rows_loader, insert_row, update_row, delete_row, is_configu
         _table_missing("attire", err)
         return
 
-    events = list(event_names) or ["Haldi", "Sangeet", "Shaadi", "Reception"]
+    events = _dedupe_events(event_names) or ["Haldi", "Sangeet", "Shaadi", "Reception"]
     st.markdown("**➕ Add an event outfit** — pick the event and person once, then list every item "
                 "(outfit, accessories, footwear…) in the table. Use the last empty row to add more.")
     blank = pd.DataFrame({"Item": pd.Series(dtype="str"), "Type": pd.Series(dtype="str"),
@@ -113,7 +136,7 @@ def render_attire(*, rows_loader, insert_row, update_row, delete_row, is_configu
         df[col] = df[col].fillna("").astype(str)
     df["budget"] = _num(df["budget"])
     df["status"] = df["status"].where(df["status"].isin(ATTIRE_STATUS), "Need to buy")
-    df["event"] = df["event"].replace("", "Unassigned")
+    df["event"] = _unify_events(df["event"], events).replace("", "Unassigned")
 
     total = len(df)
     ready = int(df["status"].isin(["Have it", "Bought"]).sum())
@@ -203,7 +226,7 @@ def render_lifafa(*, rows_loader, insert_row, update_row, delete_row, is_configu
         _table_missing("lifafa", err)
         return
 
-    events = list(event_names) or ["Shaadi", "Reception"]
+    events = _dedupe_events(event_names) or ["Shaadi", "Reception"]
     with st.form("lifafa_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         giver = c1.text_input("Name *", placeholder="Who gave the lifafa")
@@ -232,7 +255,7 @@ def render_lifafa(*, rows_loader, insert_row, update_row, delete_row, is_configu
     for col in ("giver_name", "place", "event", "notes"):
         df[col] = df[col].fillna("").astype(str)
     df["amount"] = _num(df["amount"])
-    df["event"] = df["event"].replace("", "Unspecified")
+    df["event"] = _unify_events(df["event"], events).replace("", "Unspecified")
 
     n = len(df)
     top = df.loc[df["amount"].idxmax()]
@@ -358,16 +381,16 @@ def render_event_brief(*, functions, attire_loader, cues_loader, insert_row, upd
         _table_missing("event_cues", err)
         return
 
-    names = [f.get("name") for f in functions if f.get("name")]
-    for src in (attire_all, cues_all):
-        names += [r.get("event") for r in src if r.get("event") and r.get("event") not in names]
+    names = _dedupe_events([f.get("name") for f in functions], [r.get("event") for r in attire_all],
+                           [r.get("event") for r in cues_all])
     if not names:
         st.info("Add a wedding function in **Plan → Wedding Functions** (or an attire item) to start an event brief.")
         return
     event = st.selectbox("Event", names, key="brief_event")
-    info = next((f for f in functions if f.get("name") == event), {})
-    attire = [r for r in attire_all if (r.get("event") or "") == event]
-    cues = [r for r in cues_all if (r.get("event") or "") == event]
+    key = _canon(event)
+    info = next((f for f in functions if _canon(f.get("name")) == key), {})
+    attire = [r for r in attire_all if _canon(r.get("event")) == key]
+    cues = [r for r in cues_all if _canon(r.get("event")) == key]
 
     meta = [str(info[k])[:10] if k == "event_date" else str(info[k]) for k in ("event_date", "event_time", "venue") if info.get(k)]
     if meta:
