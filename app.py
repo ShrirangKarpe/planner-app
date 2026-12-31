@@ -833,12 +833,12 @@ elif page == "📅 Plan":
                                     new_time = st.text_input("Time / Muhurat", value=str(first_value(f, "event_time", default="")), placeholder="e.g., 10:30 AM (Muhurat 11:42 AM)", key=f"time_{f.get('id')}")
                             with det_col2:
                                 new_notes = f.get('typical_maharashtrian_context', f.get('notes', ''))
-                                new_guests = st.number_input("Estimated Guests", value=int(f.get('guests_est', 0) or 0), step=10, key=f"guests_{f.get('id')}")
+                                new_guests = st.number_input("Estimated Guests", min_value=0, value=max(0, to_int(f.get('guests_est'))), step=10, key=f"guests_{f.get('id')}")
                                 if IS_PUBLIC:
-                                    new_budget = float(f.get('budget_inr', 0) or 0.0)
+                                    new_budget = float(to_int(f.get('budget_inr')))
                                     st.text_input("Allocated Budget", value="🔒 Login to view", disabled=True, key=f"budget_{f.get('id')}")
                                 else:
-                                    new_budget = st.number_input("Allocated Budget (₹)", value=float(f.get('budget_inr', 0) or 0.0), step=5000.0, key=f"budget_{f.get('id')}")
+                                    new_budget = st.number_input("Allocated Budget (₹)", min_value=0.0, value=max(0.0, float(to_int(f.get('budget_inr')))), step=5000.0, key=f"budget_{f.get('id')}")
                                 
                             act_col1, act_col2, _ = st.columns([1, 1, 2])
                             with act_col1:
