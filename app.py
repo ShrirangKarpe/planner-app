@@ -541,6 +541,15 @@ def filter_by_side(rows):
             filtered.append(r)
     return filtered
 
+def function_name_col():
+    """Older databases store the function name in `function_event` instead of `name`."""
+    return "name" if has_columns("wedding_functions", "name") or not has_columns("wedding_functions", "function_event") else "function_event"
+
+def function_rows():
+    """Wedding functions for the active side, each with a normalised `name`."""
+    return [{**f, "name": str(first_value(f, "name", "function_event", default="") or "")}
+            for f in filter_by_side(safe_rows("wedding_functions", 100))]
+
 # ---------- Home ----------
 if page == "🏠 Home":
     st.markdown(hero_html(f"{selected_profile}'s view" if not IS_PUBLIC else "Guest view", name,
@@ -674,7 +683,7 @@ elif page == "📅 Plan":
     if not IS_PUBLIC:
         with _plan_tabs[2]:
             render_event_brief(
-                functions=filter_by_side(safe_rows("wedding_functions", 100)),
+                functions=function_rows(),
                 attire_loader=lambda: filter_by_side(list_rows("attire", st.session_state.wedding_id, limit=2000)),
                 cues_loader=lambda: filter_by_side(list_rows("event_cues", st.session_state.wedding_id, limit=2000)),
                 insert_row=insert_row, update_row=update_row, delete_row=delete_row, is_configured=is_configured,
@@ -887,7 +896,7 @@ elif page == "📅 Plan":
                         new_function = {
                             "wedding_id": st.session_state.wedding_id,
                             "side": current_side_val if current_side_val != "both" else "common",
-                            "name": fname, 
+                            function_name_col(): fname,
                             "event_date": fdate.isoformat(),
                             "venue": fvenue,
                             "notes": fnotes,
@@ -1920,7 +1929,7 @@ elif page == "👥 People":
             rows_loader=lambda: filter_by_side(list_rows("lifafa", st.session_state.wedding_id, limit=2000)),
             insert_row=insert_row, update_row=update_row, delete_row=delete_row, is_configured=is_configured,
             side=st.session_state.get("selected_side", "both"),
-            event_names=[f.get("name") for f in filter_by_side(safe_rows("wedding_functions", 100)) if f.get("name")],
+            event_names=[f["name"] for f in function_rows() if f["name"]],
             wedding_id=st.session_state.wedding_id,
         )
 # ---------- Money ----------
@@ -2633,7 +2642,7 @@ elif page == "💍 Personal Prep":
             rows_loader=lambda: filter_by_side(list_rows("attire", st.session_state.wedding_id, limit=2000)),
             insert_row=insert_row, update_row=update_row, delete_row=delete_row, is_configured=is_configured,
             side=current_side_val,
-            event_names=[f.get("name") for f in filter_by_side(safe_rows("wedding_functions", 100)) if f.get("name")],
+            event_names=[f["name"] for f in function_rows() if f["name"]],
             wedding_id=st.session_state.wedding_id,
         )
     
