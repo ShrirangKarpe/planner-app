@@ -891,13 +891,19 @@ elif page == "📅 Plan":
                             "event_date": fdate.isoformat(),
                             "venue": fvenue,
                             "notes": fnotes,
-                            "sort_order": 0
                         }
+                        if has_columns("wedding_functions", "sort_order"):
+                            new_function["sort_order"] = 0
                         if time_tracked_add:
                             new_function["event_time"] = ftime
-                        insert_row("wedding_functions", new_function)
-                        st.success("Function added successfully!")
-                        st.rerun()
+                        try:
+                            insert_row("wedding_functions", new_function)
+                        except Exception as err:
+                            st.error(f"Could not add the function: {getattr(err, 'message', None) or err}")
+                            st.info("Run the latest `database/schema.sql` in the Supabase SQL Editor, then try again.")
+                        else:
+                            st.success("Function added successfully!")
+                            st.rerun()
 
     with tab2:
         st.subheader("Master Checklist")
