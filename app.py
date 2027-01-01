@@ -10,6 +10,7 @@ from services.helpers import (
     GUEST_TYPES, to_bool, guess_guest_type, guest_reached, guest_outreach_stats, guest_type_breakdown,
     is_http_url, with_attachment, guests_to_vcf, human_size, MEDIA_TYPES,
 )
+from services.calendar_view import render_calendar
 from services.extras import render_attire, render_lifafa, render_event_brief
 from services.media import upload_media, list_media, MAX_UPLOAD_MB, media_extensions
 import html as _html
@@ -677,11 +678,20 @@ if page == "🏠 Home":
 # ---------- Plan ----------
 elif page == "📅 Plan":
     page_header("📅 Plan", "Wedding functions, schedule and the master checklist")
-    plan_tab_names = ["Wedding Functions", "Master Checklist"] + ([] if IS_PUBLIC else ["🎯 Event Brief"])
+    plan_tab_names = ["Wedding Functions", "Master Checklist", "🗓️ Calendar"] + ([] if IS_PUBLIC else ["🎯 Event Brief"])
     _plan_tabs = st.tabs(plan_tab_names)
     tab1, tab2 = _plan_tabs[0], _plan_tabs[1]
+    with _plan_tabs[2]:
+        if IS_PUBLIC:
+            render_calendar(functions=function_rows(), tasks=[], payments=[])
+        else:
+            render_calendar(
+                functions=function_rows(),
+                tasks=filter_by_side(safe_rows("tasks", 1000)),
+                payments=filter_by_side(safe_rows("payments", 1000)),
+            )
     if not IS_PUBLIC:
-        with _plan_tabs[2]:
+        with _plan_tabs[3]:
             render_event_brief(
                 functions=function_rows(),
                 attire_loader=lambda: filter_by_side(list_rows("attire", st.session_state.wedding_id, limit=2000)),
