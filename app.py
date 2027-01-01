@@ -11,6 +11,7 @@ from services.helpers import (
     is_http_url, with_attachment, guests_to_vcf, human_size, MEDIA_TYPES,
 )
 from services.calendar_view import render_calendar
+from services.task_filters import render_task_filters
 from services.extras import render_attire, render_lifafa, render_event_brief
 from services.media import upload_media, list_media, MAX_UPLOAD_MB, media_extensions
 import html as _html
@@ -678,17 +679,19 @@ if page == "🏠 Home":
 # ---------- Plan ----------
 elif page == "📅 Plan":
     page_header("📅 Plan", "Wedding functions, schedule and the master checklist")
-    plan_tab_names = ["Wedding Functions", "Master Checklist", "🗓️ Calendar"] + ([] if IS_PUBLIC else ["🎯 Event Brief"])
+    plan_tab_names = ["Wedding Functions", "Master Checklist", "🗓️ Sequence"] + ([] if IS_PUBLIC else ["🎯 Event Brief"])
     _plan_tabs = st.tabs(plan_tab_names)
     tab1, tab2 = _plan_tabs[0], _plan_tabs[1]
     with _plan_tabs[2]:
         if IS_PUBLIC:
-            render_calendar(functions=function_rows(), tasks=[], payments=[])
+            render_calendar(functions=function_rows(), tasks=[], payments=[], wedding_day=wd)
         else:
             render_calendar(
                 functions=function_rows(),
                 tasks=filter_by_side(safe_rows("tasks", 1000)),
                 payments=filter_by_side(safe_rows("payments", 1000)),
+                cues=filter_by_side(safe_rows("event_cues", 2000)),
+                wedding_day=wd,
             )
     if not IS_PUBLIC:
         with _plan_tabs[3]:
@@ -1055,7 +1058,7 @@ elif page == "📅 Plan":
                 "Done": lambda t: task_bucket(t) == "done",
                 "All": lambda t: True,
             }
-            shown_tasks = sort_tasks_by_due([t for t in all_tasks if view_rules[task_view](t)])
+            shown_tasks = render_task_filters([t for t in all_tasks if view_rules[task_view](t)], wedding_day=wd)
             if not shown_tasks:
                 st.info("Nothing to show for this filter.")
             for t in shown_tasks:
